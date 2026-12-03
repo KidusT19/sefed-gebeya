@@ -43,12 +43,20 @@ export default function AdminListingsPage() {
     fetchListings();
   }, []);
 
-  const handleDeleteListing = (id: string, title: string) => {
-    if (confirm(`Are you sure you want to delete listing "${title}"?`)) {
-      setListings((prev) => prev.filter((l) => l.id !== id));
-      setStatusMessage(`Listing "${title}" removed from marketplace.`);
-      setTimeout(() => setStatusMessage(null), 4000);
+  const handleDeleteListing = async (id: string, title: string) => {
+    if (!confirm(`Are you sure you want to permanently delete listing "${title}"?`)) return;
+    try {
+      const res = await fetch(`/api/listings/${id}`, { method: "DELETE" });
+      if (res.ok) {
+        setListings((prev) => prev.filter((l) => l.id !== id));
+        setStatusMessage(`Listing "${title}" permanently deleted from database.`);
+      } else {
+        setStatusMessage(`Failed to delete "${title}".`);
+      }
+    } catch {
+      setStatusMessage(`Network error deleting "${title}".`);
     }
+    setTimeout(() => setStatusMessage(null), 4000);
   };
 
   const handleToggleFeatured = (id: string) => {

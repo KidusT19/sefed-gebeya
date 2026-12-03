@@ -42,11 +42,9 @@ export default function AdminSidebar({ isOpen, onClose }: AdminSidebarProps) {
       icon: Package,
     },
     {
-      name: "Escrow & Settlements",
+      name: "Direct P2P Deals",
       href: "/admin/escrow",
       icon: ShieldCheck,
-      badge: "2 Pending",
-      badgeColor: "bg-amber-900/60 text-amber-300 border-amber-700/50",
     },
     {
       name: "Circular Barter Engine",
@@ -54,16 +52,9 @@ export default function AdminSidebar({ isOpen, onClose }: AdminSidebarProps) {
       icon: Repeat,
     },
     {
-      name: "User & Merchant Directory",
+      name: "User Directory",
       href: "/admin/users",
       icon: Users,
-    },
-    {
-      name: "Commercial 25K Deck",
-      href: "/admin/monetization",
-      icon: Award,
-      badge: "25,000 ETB",
-      badgeColor: "bg-amber-950 text-amber-300 border-amber-500/50",
     },
   ];
 

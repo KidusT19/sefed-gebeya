@@ -29,23 +29,19 @@ export default function AdminUsersPage() {
       const res = await fetch("/api/auth/users");
       const data = await res.json();
       if (data.success && data.users) {
-        // Merge with preset balances
-        const merged: ActiveUser[] = data.users.map((u: any) => {
-          const preset = PRESET_USERS.find((p) => p.phone === u.phone);
-          return {
-            id: u.id,
-            name: u.name,
-            phone: u.phone,
-            role: u.role,
-            city: u.city || "Adama",
-            kebele: u.kebele || "Bole",
-            landmark: u.landmark,
-            avatarUrl: u.avatarUrl || "https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=200&auto=format&fit=crop&q=80",
-            rating: u.rating || 5.0,
-            completedTrades: u.completedTrades || 0,
-            walletBalance: u.walletBalance || preset?.walletBalance || 0,
-          };
-        });
+        const merged: ActiveUser[] = data.users.map((u: any) => ({
+          id: u.id,
+          name: u.name,
+          phone: u.phone,
+          role: u.role,
+          city: u.city || "Ethiopia",
+          kebele: u.kebele || "Central",
+          landmark: u.landmark,
+          avatarUrl: u.avatarUrl?.includes("images.unsplash.com") ? "" : (u.avatarUrl || ""),
+          rating: u.rating || 5.0,
+          completedTrades: u.completedTrades || 0,
+          walletBalance: 0,
+        }));
         setUsers(merged);
       }
     } catch {
@@ -137,11 +133,17 @@ export default function AdminUsersPage() {
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-3">
-                <img
-                  src={user.avatarUrl}
-                  alt={user.name}
-                  className="w-12 h-12 rounded-full object-cover border-2 border-[#442c1c]"
-                />
+                {user.avatarUrl ? (
+                  <img
+                    src={user.avatarUrl}
+                    alt={user.name}
+                    className="w-12 h-12 rounded-full object-cover border-2 border-[#442c1c]"
+                  />
+                ) : (
+                  <div className="w-12 h-12 rounded-full bg-[#140c07] text-amber-400 border-2 border-[#442c1c] flex items-center justify-center font-black text-sm">
+                    {user.name.slice(0, 2).toUpperCase()}
+                  </div>
+                )}
                 <div>
                   <h3 className="font-bold text-white text-sm line-clamp-1">{user.name}</h3>
                   <div className="flex items-center gap-1.5 text-xs text-[#a89078] mt-0.5">
@@ -168,8 +170,8 @@ export default function AdminUsersPage() {
 
             <div className="bg-[#19100a] p-3 rounded-xl border border-[#3a271a] space-y-1.5 text-xs">
               <div className="flex justify-between text-[#8c6b51]">
-                <span>Kebele / Hub:</span>
-                <span className="text-white font-semibold">{user.kebele}, Adama</span>
+                <span>City / Kebele:</span>
+                <span className="text-white font-semibold">{user.kebele}, {user.city}</span>
               </div>
               <div className="flex justify-between text-[#8c6b51]">
                 <span>Reputation:</span>
@@ -179,10 +181,8 @@ export default function AdminUsersPage() {
                 </span>
               </div>
               <div className="flex justify-between text-[#8c6b51]">
-                <span>Telebirr Wallet:</span>
-                <span className="text-emerald-400 font-mono font-bold">
-                  {user.walletBalance.toLocaleString()} ETB
-                </span>
+                <span>Trading Mode:</span>
+                <span className="text-emerald-400 font-bold">Direct P2P</span>
               </div>
             </div>
 
