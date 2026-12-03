@@ -28,7 +28,7 @@ export default function SellerProfilePage() {
   const params = useParams();
   const sellerId = (params?.id as string) || "";
 
-  const { listings, isFavorite, toggleFavorite } = useMarketplace();
+  const { listings, isFavorite, toggleFavorite, currentUser, isLoggedIn } = useMarketplace();
 
   // Find seller info from active listings with async fallback
   const [sellerListing, setSellerListing] = useState<ProductListing | null>(() => {
@@ -109,10 +109,11 @@ export default function SellerProfilePage() {
     e.preventDefault();
     if (!reviewComment.trim() || !seller) return;
 
+    const authorName = isLoggedIn && currentUser?.name ? currentUser.name : "Verified Buyer";
     const newRev = {
       id: `rev-${Date.now()}`,
       sellerId: seller.id,
-      author: "Verified Trader",
+      author: authorName,
       kebele: reviewKebele,
       rating: reviewRating,
       date: "Just now",
@@ -129,7 +130,7 @@ export default function SellerProfilePage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           sellerId: seller.id,
-          author: "Verified Trader",
+          author: authorName,
           kebele: reviewKebele,
           rating: reviewRating,
           comment: reviewComment,

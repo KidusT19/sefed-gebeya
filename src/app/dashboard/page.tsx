@@ -73,6 +73,48 @@ function DashboardContent() {
   }, [isAuthReady, isLoggedIn, router, showToast, initialTab]);
 
   const [activeTab, setActiveTab] = useState<string>(initialTab);
+  const [trades, setTrades] = useState<any[]>([]);
+  const [loadingTrades, setLoadingTrades] = useState(false);
+
+  const loadTrades = () => {
+    if (!isLoggedIn || !currentUser?.id || currentUser.id === "guest-user") {
+      setTrades([]);
+      return;
+    }
+    setLoadingTrades(true);
+    fetch(`/api/trades?userId=${encodeURIComponent(currentUser.id)}`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.success && Array.isArray(data.trades)) {
+          setTrades(data.trades);
+        }
+      })
+      .catch(() => {})
+      .finally(() => setLoadingTrades(false));
+  };
+
+  useEffect(() => {
+    loadTrades();
+  }, [isLoggedIn, currentUser?.id]);
+
+  const handleTradeAction = async (tradeId: string, nextStatus: string) => {
+    try {
+      const res = await fetch(`/api/trades/${tradeId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: currentUser.id, status: nextStatus }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success && data.trade) {
+        setTrades((prev) => prev.map((t) => (t.id === tradeId ? data.trade : t)));
+        showToast(`Deal updated: ${nextStatus}`, "success");
+      } else {
+        showToast(data.error || "Could not update deal.", "error");
+      }
+    } catch {
+      showToast("Network error updating deal.", "error");
+    }
+  };
 
   // Profile Edit State
   const [editName, setEditName] = useState(currentUser?.name || "");
@@ -236,6 +278,14 @@ function DashboardContent() {
       deleteListing(id);
     }
   };
+
+  if (!isAuthReady) {
+    return (
+      <div className="min-h-[60vh] flex items-center justify-center">
+        <div className="w-8 h-8 border-2 border-[#0e623a] border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
 
   // If user is not authenticated, render secure gatekeeper view
   if (!isLoggedIn) {
@@ -425,7 +475,7 @@ function DashboardContent() {
           }`}
         >
           <Repeat className="w-4 h-4 text-amber-400" />
-          <span>Barter &amp; Deals ({offers.length + 1})</span>
+          <span>Barter &amp; Deals ({trades.length})</span>
         </button>
       </div>
 
@@ -526,6 +576,13 @@ function DashboardContent() {
                         {!isSold ? "Mark Sold" : "Re-activate"}
                       </button>
                       <Link
+                        href={`/listings/${ad.id}/edit`}
+                        className="p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700"
+                        title="Edit listing"
+                      >
+                        <Edit3 className="w-4 h-4" />
+                      </Link>
+                      <Link
                         href={`/listings/${ad.id}`}
                         className="p-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700"
                         title="View public page"
@@ -620,10 +677,10 @@ function DashboardContent() {
                       </Link>
                     ) : (
                       <Link
-                        href={`/checkout/escrow?listing=${item.id}`}
+                        href={`/messages?listing=${item.id}`}
                         className="w-full text-center py-2 rounded-xl bg-[#0e623a] hover:bg-[#0b4d2e] text-white font-bold text-xs transition-colors"
                       >
-                        Buy Now
+                        Message Seller
                       </Link>
                     )}
                   </div>
@@ -648,7 +705,11 @@ function DashboardContent() {
           </div>
 
           <div className="space-y-3">
-            {offers.length === 0 ? (
+            {loadingTrades ? (
+              <div className="bg-white/95 rounded-3xl border border-slate-200 p-8 text-center text-xs font-bold text-slate-500">
+                Loading your barter proposals &amp; cash offers...
+              </div>
+            ) : trades.length === 0 ? (
               <div className="bg-white/95 backdrop-blur-sm rounded-3xl border border-slate-200 p-8 text-center space-y-4 shadow-sm">
                 <div className="w-12 h-12 rounded-2xl bg-slate-100 text-slate-500 mx-auto flex items-center justify-center">
                   <Repeat className="w-6 h-6 text-slate-600" />
@@ -667,46 +728,132 @@ function DashboardContent() {
                 </Link>
               </div>
             ) : (
-              offers.map((off) => (
-                <div
-                  key={off.id}
-                  className="bg-white/95 backdrop-blur-sm rounded-3xl border border-slate-200 p-5 space-y-3 shadow-sm"
-                >
-                  <div className="flex justify-between items-start gap-2">
-                    <div>
-                      <span className="text-[10px] font-black uppercase text-emerald-800 bg-emerald-100 px-2.5 py-0.5 rounded-full border border-emerald-200">
-                        Sent Cash Offer
+              trades.map((trade) => {
+                const isIncoming = trade.receiverId === currentUser.id;
+                const partner = isIncoming ? trade.initiator : trade.receiver;
+                const isCashOffer = trade.offerType === "CASH_OFFER";
+
+                return (
+                  <div
+                    key={trade.id}
+                    className="bg-white/95 backdrop-blur-sm rounded-3xl border border-slate-200 p-5 space-y-3 shadow-sm"
+                  >
+                    <div className="flex flex-wrap justify-between items-start gap-2">
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full border ${
+                              isIncoming
+                                ? "text-amber-900 bg-amber-100 border-amber-200"
+                                : "text-emerald-800 bg-emerald-100 border-emerald-200"
+                            }`}
+                          >
+                            {isIncoming
+                              ? isCashOffer
+                                ? "Incoming Cash Offer"
+                                : "Incoming Barter Proposal"
+                              : isCashOffer
+                              ? "Sent Cash Offer"
+                              : "Sent Barter Proposal"}
+                          </span>
+                          <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+                            {trade.status}
+                          </span>
+                        </div>
+                        <h3 className="font-bold text-sm sm:text-base text-slate-900 mt-1">
+                          {trade.targetListing?.title}
+                        </h3>
+                      </div>
+                      <span className="text-xs text-slate-400">
+                        {new Date(trade.createdAt).toLocaleDateString()}
                       </span>
-                      <h3 className="font-bold text-sm sm:text-base text-slate-900 mt-1">{off.listingTitle}</h3>
                     </div>
-                    <span className="text-xs text-slate-400">{off.date}</span>
-                  </div>
 
-                  <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100 text-xs space-y-2">
-                    <div className="flex justify-between items-center">
-                      <span className="text-slate-500">List Price:</span>
-                      <span className="text-slate-900 font-mono">{off.listingPrice.toLocaleString()} ETB</span>
+                    <div className="bg-slate-50 p-4 rounded-2xl border border-slate-100 text-xs space-y-2">
+                      <div className="flex justify-between items-center">
+                        <span className="text-slate-500">Target List Price:</span>
+                        <span className="text-slate-900 font-mono font-bold">
+                          {Number(trade.targetListing?.price || 0).toLocaleString()} ETB
+                        </span>
+                      </div>
+                      {isCashOffer ? (
+                        <div className="flex justify-between items-center">
+                          <span className="text-slate-500">Offered Cash Price:</span>
+                          <span className="font-black text-[#0e623a] text-sm font-mono">
+                            {Number(trade.offeredCashAmount || 0).toLocaleString()} ETB
+                          </span>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="flex justify-between items-center">
+                            <span className="text-slate-500">Offered Items ({trade.offeredItems?.length || 0}):</span>
+                            <span className="font-bold text-slate-900">
+                              {trade.offeredItems?.length > 0
+                                ? trade.offeredItems.map((i: any) => i.title).join(", ")
+                                : "Cash Only"}
+                            </span>
+                          </div>
+                          <div className="flex justify-between items-center">
+                            <span className="text-slate-500">Cash Top-Up Adjustment:</span>
+                            <span className="font-black text-[#0e623a] text-sm font-mono">
+                              {Number(trade.cashTopUpAmount || 0).toLocaleString()} ETB
+                            </span>
+                          </div>
+                        </>
+                      )}
+                      {trade.notes && (
+                        <div className="text-[11px] text-slate-600 pt-1 border-t border-slate-200 italic">
+                          &ldquo;{trade.notes}&rdquo;
+                        </div>
+                      )}
                     </div>
-                    <div className="flex justify-between items-center">
-                      <span className="text-slate-500">Your Cash Offer:</span>
-                      <span className="font-black text-[#0e623a] text-sm font-mono">{off.offeredPrice.toLocaleString()} ETB</span>
-                    </div>
-                    <div className="text-[11px] text-slate-600 pt-1 border-t border-slate-200 italic">
-                      &ldquo;{off.message}&rdquo;
-                    </div>
-                  </div>
 
-                  <div className="flex items-center justify-between text-xs text-slate-500 pt-1">
-                    <span>Seller: {off.sellerName}</span>
-                    <a
-                      href={`tel:${off.sellerPhone}`}
-                      className="font-bold text-[#0e623a] hover:underline flex items-center gap-1"
-                    >
-                      <Phone className="w-3.5 h-3.5" /> Call {off.sellerPhone}
-                    </a>
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 pt-1">
+                      <div className="flex items-center gap-3">
+                        <span>
+                          {isIncoming ? "From Buyer:" : "Seller:"}{" "}
+                          <strong className="text-slate-900">{partner?.name}</strong>
+                        </span>
+                        {partner?.phone && (
+                          <a
+                            href={`tel:${partner.phone}`}
+                            className="font-bold text-[#0e623a] hover:underline flex items-center gap-1"
+                          >
+                            <Phone className="w-3.5 h-3.5" /> {partner.phone}
+                          </a>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {isIncoming && (trade.status === "PENDING" || trade.status === "COUNTERED") && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => handleTradeAction(trade.id, "ACCEPTED")}
+                              className="px-3 py-1.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs cursor-pointer"
+                            >
+                              Accept
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleTradeAction(trade.id, "DECLINED")}
+                              className="px-3 py-1.5 rounded-full border border-rose-200 text-rose-600 hover:bg-rose-50 font-bold text-xs cursor-pointer"
+                            >
+                              Decline
+                            </button>
+                          </>
+                        )}
+                        <Link
+                          href={`/trades/${trade.id}`}
+                          className="px-3.5 py-1.5 rounded-full bg-[#0f172a] hover:bg-slate-800 text-white font-bold text-xs"
+                        >
+                          Open Deal Room
+                        </Link>
+                      </div>
+                    </div>
                   </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>

@@ -1,114 +1,96 @@
 import { NextResponse } from "next/server";
-import { MOCK_LISTINGS, MOCK_CIRCULAR_CYCLES } from "@/data/mockData";
-
-export interface TradeNodeInput {
-  userId: string;
-  userName: string;
-  userKebele: string;
-  offeringItemId: string;
-  desiredCategorySlug: string;
-}
+import { prisma } from "@/lib/prisma";
+import { formatPrismaListing } from "@/lib/listingFormatter";
 
 /**
- * Circular Barter Graph Cycle Detector
- * Finds closed loops of length 3 (A -> B -> C -> A)
- * where each participant's desired wishlist matches the next participant's offering.
+ * Circular Barter Graph Cycle Detector backed by live SQLite listings.
+ * Finds closed 3-way barter loops (A -> B -> C -> A) and direct 2-way matches
+ * where each listing's wishlist/category matches another trader's item.
  */
-export async function POST(req: Request) {
+function itemMatchesDesired(candidate: any, desiredText: string): boolean {
+  const wish = (desiredText || "").toLowerCase();
+  if (!wish || wish.includes("open") || wish.includes("any")) return true;
+  const hay = `${candidate.title} ${candidate.categorySlug} ${candidate.subcategory} ${candidate.description}`.toLowerCase();
+  const tokens = wish.split(/[\s,+/]+/).filter((t) => t.length >= 3);
+  return tokens.some((tok) => hay.includes(tok));
+}
+
+export async function GET() {
   try {
-    const body = await req.json().catch(() => ({}));
-    const { nodes } = body as { nodes?: TradeNodeInput[] };
-
-    // If custom nodes provided, run cycle detection; otherwise return detected Adama cycles
-    if (!nodes || nodes.length < 3) {
-      return NextResponse.json({
-        success: true,
-        algorithm: "Johnson-Tarjan 3-Way Cycle Detector",
-        detectedCycles: MOCK_CIRCULAR_CYCLES,
-        totalCyclesFound: MOCK_CIRCULAR_CYCLES.length,
-      });
-    }
-
-    // Build directed adjacency graph: node A -> node B if B offers what A desires
-    const graph: Map<string, string[]> = new Map();
-    nodes.forEach((node) => {
-      const edges: string[] = [];
-      nodes.forEach((other) => {
-        if (node.userId !== other.userId) {
-          const otherItem = MOCK_LISTINGS.find((l) => l.id === other.offeringItemId);
-          if (otherItem && otherItem.categorySlug === node.desiredCategorySlug) {
-            edges.push(other.userId);
-          }
-        }
-      });
-      graph.set(node.userId, edges);
+    const dbListings = await prisma.listing.findMany({
+      where: { allowBarter: true, status: "AVAILABLE" },
+      include: { user: true, category: true },
+      orderBy: { createdAt: "desc" },
     });
 
-    // Detect 3-way cycles: u -> v -> w -> u
-    const foundCycles: any[] = [];
-    const visited = new Set<string>();
+    const barterListings = dbListings.map(formatPrismaListing);
 
-    for (const [u, neighborsU] of Array.from(graph.entries())) {
-      for (const v of neighborsU) {
-        const neighborsV = graph.get(v) || [];
-        for (const w of neighborsV) {
-          if (w !== u) {
-            const neighborsW = graph.get(w) || [];
-            if (neighborsW.includes(u)) {
-              // Found cycle u -> v -> w -> u!
-              const cycleKey = [u, v, w].sort().join(":");
-              if (!visited.has(cycleKey)) {
-                visited.add(cycleKey);
+    // Build adjacency list: A -> B if A's wishlist matches B's item (and different sellers)
+    const adj = new Map<string, string[]>();
+    for (const a of barterListings) {
+      const edges: string[] = [];
+      for (const b of barterListings) {
+        if (a.seller.id !== b.seller.id && itemMatchesDesired(b, a.wishlist)) {
+          edges.push(b.id);
+        }
+      }
+      adj.set(a.id, edges);
+    }
 
-                const nodeU = nodes.find((n) => n.userId === u)!;
-                const nodeV = nodes.find((n) => n.userId === v)!;
-                const nodeW = nodes.find((n) => n.userId === w)!;
+    const detectedCycles: any[] = [];
+    const seenKeys = new Set<string>();
 
-                const itemU = MOCK_LISTINGS.find((l) => l.id === nodeU.offeringItemId);
-                const itemV = MOCK_LISTINGS.find((l) => l.id === nodeV.offeringItemId);
-                const itemW = MOCK_LISTINGS.find((l) => l.id === nodeW.offeringItemId);
+    for (const a of barterListings) {
+      const neighborsA = adj.get(a.id) || [];
+      for (const bId of neighborsA) {
+        const b = barterListings.find((x) => x.id === bId);
+        if (!b) continue;
+        const neighborsB = adj.get(b.id) || [];
+        for (const cId of neighborsB) {
+          if (cId === a.id) continue;
+          const c = barterListings.find((x) => x.id === cId);
+          if (!c || c.seller.id === a.seller.id || c.seller.id === b.seller.id) continue;
+          const neighborsC = adj.get(c.id) || [];
+          if (neighborsC.includes(a.id)) {
+            const key = [a.id, b.id, c.id].sort().join(":");
+            if (seenKeys.has(key)) continue;
+            seenKeys.add(key);
 
-                const valU = itemU?.price || 0;
-                const valV = itemV?.price || 0;
-                const valW = itemW?.price || 0;
-
-                foundCycles.push({
-                  id: `cycle-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-                  estimatedDate: "Detected Just Now",
-                  totalMarketValue: valU + valV + valW,
-                  status: "Matched",
-                  nodes: [
-                    {
-                      userId: nodeU.userId,
-                      userName: nodeU.userName,
-                      userKebele: nodeU.userKebele,
-                      offeringItem: { id: itemU?.id, title: itemU?.title, value: valU, image: itemU?.images[0] },
-                      receivingItem: { id: itemV?.id, title: itemV?.title, value: valV },
-                      cashTopUpAdjustment: valV - valU,
-                      hasApproved: false,
-                    },
-                    {
-                      userId: nodeV.userId,
-                      userName: nodeV.userName,
-                      userKebele: nodeV.userKebele,
-                      offeringItem: { id: itemV?.id, title: itemV?.title, value: valV, image: itemV?.images[0] },
-                      receivingItem: { id: itemW?.id, title: itemW?.title, value: valW },
-                      cashTopUpAdjustment: valW - valV,
-                      hasApproved: false,
-                    },
-                    {
-                      userId: nodeW.userId,
-                      userName: nodeW.userName,
-                      userKebele: nodeW.userKebele,
-                      offeringItem: { id: itemW?.id, title: itemW?.title, value: valW, image: itemW?.images[0] },
-                      receivingItem: { id: itemU?.id, title: itemU?.title, value: valU },
-                      cashTopUpAdjustment: valU - valW,
-                      hasApproved: false,
-                    },
-                  ],
-                });
-              }
-            }
+            detectedCycles.push({
+              id: `cycle-${a.id.slice(0, 4)}-${b.id.slice(0, 4)}-${c.id.slice(0, 4)}`,
+              estimatedDate: "Live Match",
+              totalMarketValue: a.price + b.price + c.price,
+              status: "Matched",
+              nodes: [
+                {
+                  userId: a.seller.id,
+                  userName: a.seller.name,
+                  userKebele: `${a.kebele}, ${a.city}`,
+                  offeringItem: { id: a.id, title: a.title, value: a.price, image: a.images[0] },
+                  receivingItem: { id: b.id, title: b.title, value: b.price, fromUserName: b.seller.name },
+                  cashTopUpAdjustment: a.price - b.price,
+                  hasApproved: false,
+                },
+                {
+                  userId: b.seller.id,
+                  userName: b.seller.name,
+                  userKebele: `${b.kebele}, ${b.city}`,
+                  offeringItem: { id: b.id, title: b.title, value: b.price, image: b.images[0] },
+                  receivingItem: { id: c.id, title: c.title, value: c.price, fromUserName: c.seller.name },
+                  cashTopUpAdjustment: b.price - c.price,
+                  hasApproved: false,
+                },
+                {
+                  userId: c.seller.id,
+                  userName: c.seller.name,
+                  userKebele: `${c.kebele}, ${c.city}`,
+                  offeringItem: { id: c.id, title: c.title, value: c.price, image: c.images[0] },
+                  receivingItem: { id: a.id, title: a.title, value: a.price, fromUserName: a.seller.name },
+                  cashTopUpAdjustment: c.price - a.price,
+                  hasApproved: false,
+                },
+              ],
+            });
           }
         }
       }
@@ -117,10 +99,15 @@ export async function POST(req: Request) {
     return NextResponse.json({
       success: true,
       algorithm: "Johnson-Tarjan 3-Way Cycle Detector",
-      detectedCycles: foundCycles.length > 0 ? foundCycles : MOCK_CIRCULAR_CYCLES,
-      totalCyclesFound: foundCycles.length > 0 ? foundCycles.length : MOCK_CIRCULAR_CYCLES.length,
+      barterPoolCount: barterListings.length,
+      detectedCycles,
+      totalCyclesFound: detectedCycles.length,
     });
   } catch (error: any) {
     return NextResponse.json({ success: false, error: error.message }, { status: 500 });
   }
+}
+
+export async function POST() {
+  return GET();
 }

@@ -1,133 +1,137 @@
 import { NextResponse } from "next/server";
-
-export interface StoredReview {
-  id: string;
-  sellerId: string;
-  author: string;
-  kebele: string;
-  rating: number;
-  dealType: string;
-  comment: string;
-  date: string;
-  verifiedBuyer: boolean;
-  createdAt: number;
-}
-
-let STORED_REVIEWS: StoredReview[] = [
-  {
-    id: "rev-s1",
-    sellerId: "sel-1",
-    author: "Chaltu Girma",
-    kebele: "Bole Kebele",
-    rating: 5,
-    dealType: "Cash + Pooled Bajaj",
-    comment:
-      "Met outside Posta Bet, verified device IMEI and battery health. Delivery driver arrived right on schedule for 40 ETB. 100% genuine seller in Adama!",
-    date: "3 days ago",
-    verifiedBuyer: true,
-    createdAt: Date.now() - 259200000,
-  },
-  {
-    id: "rev-s2",
-    sellerId: "sel-1",
-    author: "Dawit Bekele",
-    kebele: "Arada Market",
-    rating: 5,
-    dealType: "Barter Swap (HP for Dell)",
-    comment:
-      "We did a direct barter with a 5,000 ETB cash top-up difference via Telebirr escrow. Smooth, honest, and zero disputes.",
-    date: "1 week ago",
-    verifiedBuyer: true,
-    createdAt: Date.now() - 604800000,
-  },
-  {
-    id: "rev-s3",
-    sellerId: "sel-1",
-    author: "Yonas Worku",
-    kebele: "Kebele 04",
-    rating: 4,
-    dealType: "3-Way Circular Trade",
-    comment:
-      "Participated in a 3-way circular trade loop across Adama. The item matched the photos and description accurately.",
-    date: "2 weeks ago",
-    verifiedBuyer: true,
-    createdAt: Date.now() - 1209600000,
-  },
-  {
-    id: "rev-s4",
-    sellerId: "sel-1",
-    author: "Almaz Kebede",
-    kebele: "Posta Bet",
-    rating: 5,
-    dealType: "In-Person Inspection",
-    comment:
-      "Very patient seller. Allowed full 15 minutes inspection of laptop ports and screen before confirming OTP release.",
-    date: "1 month ago",
-    verifiedBuyer: true,
-    createdAt: Date.now() - 2592000000,
-  },
-];
+import { prisma } from "@/lib/prisma";
+import { formatRelativeDate } from "@/lib/listingFormatter";
 
 export async function GET(req: Request) {
-  const { searchParams } = new URL(req.url);
-  const sellerId = searchParams.get("sellerId");
+  try {
+    const { searchParams } = new URL(req.url);
+    const sellerId = searchParams.get("sellerId");
+    const listingId = searchParams.get("listingId");
 
-  const filtered = sellerId ? STORED_REVIEWS.filter((r) => r.sellerId === sellerId) : STORED_REVIEWS;
+    const where: any = {};
+    if (sellerId) where.sellerId = sellerId;
+    if (listingId) where.listingId = listingId;
 
-  const averageRating =
-    filtered.length > 0
-      ? Number((filtered.reduce((acc, curr) => acc + curr.rating, 0) / filtered.length).toFixed(1))
-      : 5.0;
+    const dbReviews = await prisma.review.findMany({
+      where,
+      orderBy: { createdAt: "desc" },
+    });
 
-  return NextResponse.json({
-    success: true,
-    total: filtered.length,
-    averageRating,
-    reviews: filtered,
-  });
+    const formatted = dbReviews.map((r) => ({
+      id: r.id,
+      sellerId: r.sellerId,
+      listingId: r.listingId || undefined,
+      author: r.author,
+      city: r.city || "Ethiopia",
+      kebele: r.kebele,
+      rating: r.rating,
+      dealType: r.dealType,
+      comment: r.comment,
+      date: formatRelativeDate(r.createdAt),
+      verifiedBuyer: r.verifiedBuyer,
+      createdAt: new Date(r.createdAt).getTime(),
+    }));
+
+    const averageRating =
+      formatted.length > 0
+        ? Number((formatted.reduce((acc, curr) => acc + curr.rating, 0) / formatted.length).toFixed(1))
+        : 5.0;
+
+    return NextResponse.json({
+      success: true,
+      total: formatted.length,
+      averageRating,
+      reviews: formatted,
+    });
+  } catch (err: any) {
+    return NextResponse.json({ success: false, error: err.message }, { status: 500 });
+  }
 }
 
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const { sellerId = "sel-1", author = "Verified Buyer", kebele = "Bole", rating = 5, comment } = body;
+    const {
+      sellerId,
+      listingId,
+      author = "Verified Buyer",
+      city = "Addis Ababa",
+      kebele = "Bole",
+      rating = 5,
+      dealType = "Verified P2P Deal",
+      comment,
+    } = body;
 
-    if (!comment?.trim()) {
+    if (!sellerId || !comment?.trim()) {
       return NextResponse.json(
-        { success: false, error: "Review comment is required" },
+        { success: false, error: "sellerId and review comment are required" },
         { status: 400 }
       );
     }
 
-    const newReview: StoredReview = {
-      id: `rev-${Date.now()}`,
-      sellerId,
-      author,
-      kebele,
-      rating: Number(rating) || 5,
-      dealType: "Verified Deal",
-      comment: comment.trim(),
-      date: "Just now",
-      verifiedBuyer: true,
-      createdAt: Date.now(),
-    };
+    const numericRating = Math.min(5, Math.max(1, Number(rating) || 5));
 
-    STORED_REVIEWS.unshift(newReview);
-
-    const sellerReviews = STORED_REVIEWS.filter((r) => r.sellerId === sellerId);
-    const averageRating = Number(
-      (sellerReviews.reduce((acc, curr) => acc + curr.rating, 0) / sellerReviews.length).toFixed(1)
-    );
-
-    return NextResponse.json({
-      success: true,
-      review: newReview,
-      total: sellerReviews.length,
-      averageRating,
+    const created = await prisma.review.create({
+      data: {
+        sellerId,
+        listingId: listingId || null,
+        author: author.trim() || "Verified Buyer",
+        city,
+        kebele,
+        rating: numericRating,
+        dealType,
+        comment: comment.trim(),
+        verifiedBuyer: true,
+      },
     });
-  } catch (error) {
+
+    // Recompute real average rating for the seller in User table
+    const sellerReviews = await prisma.review.findMany({
+      where: { sellerId },
+      select: { rating: true },
+    });
+
+    const averageRating =
+      sellerReviews.length > 0
+        ? Number(
+            (
+              sellerReviews.reduce((acc, curr) => acc + curr.rating, 0) / sellerReviews.length
+            ).toFixed(1)
+          )
+        : numericRating;
+
+    await prisma.user
+      .update({
+        where: { id: sellerId },
+        data: { rating: averageRating },
+      })
+      .catch(() => {});
+
     return NextResponse.json(
-      { success: false, error: "Failed to create review" },
+      {
+        success: true,
+        review: {
+          id: created.id,
+          sellerId: created.sellerId,
+          listingId: created.listingId || undefined,
+          author: created.author,
+          city: created.city || city,
+          kebele: created.kebele,
+          rating: created.rating,
+          dealType: created.dealType,
+          comment: created.comment,
+          date: "Just now",
+          verifiedBuyer: created.verifiedBuyer,
+          createdAt: new Date(created.createdAt).getTime(),
+        },
+        total: sellerReviews.length,
+        averageRating,
+      },
+      { status: 201 }
+    );
+  } catch (error: any) {
+    return NextResponse.json(
+      { success: false, error: error.message || "Failed to create review" },
       { status: 500 }
     );
   }

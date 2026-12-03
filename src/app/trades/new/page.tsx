@@ -122,6 +122,7 @@ function NewTradeOfferContent() {
   const [customTopUp, setCustomTopUp] = useState<string>(rawDifference.toString());
   const [meetupLandmark, setMeetupLandmark] = useState("CBE Main Branch (Edna Mall / Bole / Mexico)");
   const [proposalNotes, setProposalNotes] = useState("");
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
 
   // Keep customTopUp synchronized when targetListing resolves
@@ -162,16 +163,51 @@ function NewTradeOfferContent() {
     targetPrice > 0 ? Math.min(100, Math.round((totalGoodsValue / targetPrice) * 100)) : 0;
   const cashPercentage = Math.max(0, 100 - goodsPercentage);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!targetListing) return;
+
+    if (targetListing.seller?.id === currentUser.id) {
+      showToast("You cannot propose a barter on your own product listing.", "error");
+      return;
+    }
+
     if (selectedItemIds.length === 0 && numericTopUp <= 0) {
       showToast("Please select at least 1 item or specify a cash offer.", "error");
       return;
     }
-    setIsSuccess(true);
-    setTimeout(() => {
-      router.push("/swaps");
-    }, 2800);
+
+    setIsSubmitting(true);
+    try {
+      const res = await fetch("/api/trades", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          offerType: "BARTER",
+          targetListingId: targetListing.id,
+          offeredListingIds: selectedItemIds,
+          initiatorId: currentUser.id,
+          cashTopUpAmount: numericTopUp,
+          meetupLandmark,
+          notes: proposalNotes,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.trade) {
+        showToast(data.error || "Could not submit barter proposal.", "error");
+        setIsSubmitting(false);
+        return;
+      }
+
+      setIsSubmitting(false);
+      setIsSuccess(true);
+      setTimeout(() => {
+        router.push(`/trades/${data.trade.id}`);
+      }, 1600);
+    } catch {
+      showToast("Network error submitting barter proposal. Please try again.", "error");
+      setIsSubmitting(false);
+    }
   };
 
   // Loading state during auth hydration or listing fetch
@@ -642,11 +678,14 @@ function NewTradeOfferContent() {
             <div className="pt-2">
               <button
                 type="submit"
-                className="w-full py-4 rounded-full bg-[#0f172a] hover:bg-slate-800 text-white font-black text-sm transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer active:scale-[0.99]"
+                disabled={isSubmitting}
+                className="w-full py-4 rounded-full bg-[#0f172a] hover:bg-slate-800 text-white font-black text-sm transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer active:scale-[0.99] disabled:opacity-50"
               >
                 <Repeat className="w-4 h-4 text-amber-400" />
                 <span>
-                  Send Multi-Item Barter Proposal ({selectedItems.length} Products + {numericTopUp.toLocaleString()} ETB)
+                  {isSubmitting
+                    ? "Submitting Barter Proposal..."
+                    : `Send Multi-Item Barter Proposal (${selectedItems.length} Products + ${numericTopUp.toLocaleString()} ETB)`}
                 </span>
                 <ArrowRight className="w-4 h-4 text-amber-400 ml-1" />
               </button>
