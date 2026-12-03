@@ -74,7 +74,7 @@ export default function ListingDetailPage() {
   const params = useParams();
   const listingId = params?.id as string;
 
-  const { isFavorite, toggleFavorite, addOffer, isLoggedIn, listings, currentUser } = useMarketplace();
+  const { isFavorite, toggleFavorite, addOffer, isLoggedIn, listings, currentUser, showToast, updateListing } = useMarketplace();
 
   const [listing, setListing] = useState<ProductListing>(() => {
     return listings.find((l) => l.id === listingId) || EMPTY_LISTING;
@@ -164,24 +164,48 @@ export default function ListingDetailPage() {
     const match = listings.find((l: ProductListing) => l.id === listingId);
     if (match) {
       setListing(match);
-      setOfferPrice(match.price > 5000 ? match.price - 3000 : match.price - 500);
+      setOfferPrice(match.price > 5000 ? match.price - 3000 : Math.max(0, match.price - 500));
       setIsLoading(false);
     } else {
-      fetch("/api/listings")
+      fetch(`/api/listings/${listingId}`)
         .then((res) => res.json())
         .then((data) => {
-          if (data.success && data.listings) {
-            const m = data.listings.find((l: ProductListing) => l.id === listingId);
-            if (m) {
-              setListing(m);
-              setOfferPrice(m.price > 5000 ? m.price - 3000 : m.price - 500);
-            }
+          if (data.success && data.listing) {
+            setListing(data.listing);
+            setOfferPrice(data.listing.price > 5000 ? data.listing.price - 3000 : Math.max(0, data.listing.price - 500));
           }
         })
         .catch(() => {})
         .finally(() => setIsLoading(false));
     }
   }, [listingId, listings]);
+
+  // Increment real view counter once when viewing this listing
+  useEffect(() => {
+    if (!listingId) return;
+    fetch(`/api/listings/${listingId}?trackView=true`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.success && data.listing) {
+          setListing(data.listing);
+          updateListing(data.listing);
+        }
+      })
+      .catch(() => {});
+  }, [listingId]);
+
+  // Load real persistent reviews for this seller
+  useEffect(() => {
+    if (!listing?.seller?.id || listing.seller.id === "seller-default") return;
+    fetch(`/api/reviews?sellerId=${encodeURIComponent(listing.seller.id)}`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.success && Array.isArray(data.reviews)) {
+          setReviews(data.reviews);
+        }
+      })
+      .catch(() => {});
+  }, [listing?.seller?.id]);
 
   const saved = isFavorite(listing.id);
 
@@ -288,73 +312,73 @@ export default function ListingDetailPage() {
 
   const handleSendOffer = async (e: React.FormEvent) => {
     e.preventDefault();
-    addOffer(listing.id, Number(offerPrice), offerMessage);
-    setOfferSent(true);
+    if (listing.seller?.id === currentUser?.id) {
+      showToast("You cannot submit a cash offer on your own listing.", "error");
+      return;
+    }
 
     try {
-      await fetch("/api/offers", {
+      const res = await fetch("/api/offers", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           listingId: listing.id,
-          listingTitle: listing.title,
-          listingPrice: listing.price,
           offeredPrice: Number(offerPrice),
-          sellerName: listing.seller.name,
-          sellerPhone: listing.seller.phone,
           message: offerMessage,
+          initiatorId: currentUser.id,
         }),
       });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        showToast(data.error || "Could not submit cash offer.", "error");
+        return;
+      }
+      addOffer(listing.id, Number(offerPrice), offerMessage);
+      setOfferSent(true);
+      setTimeout(() => {
+        setShowOfferModal(false);
+        setOfferSent(false);
+      }, 1500);
     } catch {
-      // optimistic update maintained
+      showToast("Network error submitting offer.", "error");
     }
-
-    setTimeout(() => {
-      setShowOfferModal(false);
-      setOfferSent(false);
-    }, 1800);
   };
 
   const handleAddReview = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!reviewComment.trim()) return;
 
-    const newRev = {
-      id: `rev-${Date.now()}`,
-      author: "Verified Trader",
-      kebele: reviewKebele,
-      city: listing.city,
-      rating: reviewRating,
-      date: "Just now",
-      comment: reviewComment,
-      verifiedBuyer: true,
-    };
-
-    setReviews([newRev, ...reviews]);
-    setReviewSent(true);
+    const authorName = isLoggedIn && currentUser?.name ? currentUser.name : "Verified Buyer";
 
     try {
-      await fetch("/api/reviews", {
+      const res = await fetch("/api/reviews", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           sellerId: listing.seller.id,
-          author: "Verified Trader",
+          listingId: listing.id,
+          author: authorName,
           kebele: reviewKebele,
           city: listing.city,
           rating: reviewRating,
           comment: reviewComment,
         }),
       });
+      const data = await res.json();
+      if (data.success && data.review) {
+        setReviews([data.review, ...reviews]);
+        setReviewSent(true);
+        setTimeout(() => {
+          setShowReviewModal(false);
+          setReviewSent(false);
+          setReviewComment("");
+        }, 1400);
+      } else {
+        showToast(data.error || "Could not submit review.", "error");
+      }
     } catch {
-      // optimistic update maintained
+      showToast("Network error submitting review.", "error");
     }
-
-    setTimeout(() => {
-      setShowReviewModal(false);
-      setReviewSent(false);
-      setReviewComment("");
-    }, 1500);
   };
 
   if (isLoading || !listing.id) {
@@ -432,7 +456,7 @@ export default function ListingDetailPage() {
               onClick={() => {
                 if (navigator.clipboard) {
                   navigator.clipboard.writeText(window.location.href);
-                  alert("Listing link copied to clipboard!");
+                  showToast("Listing link copied to clipboard!", "success");
                 }
               }}
               className="p-1.5 rounded-full border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 transition-colors"

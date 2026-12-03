@@ -206,8 +206,10 @@ interface MarketplaceContextType {
   isFavorite: (listingId: string) => boolean;
   listings: ProductListing[];
   addListing: (listing: ProductListing) => void;
-  deleteListing: (listingId: string) => void;
-  toggleListingStatus: (listingId: string) => void;
+  updateListing: (listing: ProductListing) => void;
+  deleteListing: (listingId: string) => Promise<void>;
+  toggleListingStatus: (listingId: string) => Promise<void>;
+  refreshListings: () => Promise<void>;
   cart: CartItem[];
   addToCart: (item: Omit<CartItem, "quantity">, qty?: number) => void;
   removeFromCart: (itemId: string) => void;
@@ -273,30 +275,39 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     try {
       localStorage.setItem("sefed_language", lang);
     } catch {}
+    if (isLoggedIn && currentUser?.id && currentUser.id !== "guest-user") {
+      fetch("/api/user/profile", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: currentUser.id, preferredLanguage: lang }),
+      }).catch(() => {});
+    }
   };
 
   // Persistent shopping cart state
   const [cart, setCart] = useState<CartItem[]>([]);
 
-  // Load listings from API or initial state
-  useEffect(() => {
-    fetch("/api/listings")
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.success && data.listings && data.listings.length > 0) {
-          const sanitized = data.listings.map((item: ProductListing) => ({
-            ...item,
-            seller: {
-              ...item.seller,
-              avatar: item.seller.avatar?.includes("images.unsplash.com") ? "" : (item.seller.avatar || ""),
-              isVerified: false,
-            },
-          }));
-          setListings(sanitized);
-        }
-      })
-      .catch(() => {});
+  // Load listings from API
+  const refreshListings = useCallback(async () => {
+    try {
+      const res = await fetch("/api/listings");
+      const data = await res.json();
+      if (data.success && Array.isArray(data.listings)) {
+        const sanitized = data.listings.map((item: ProductListing) => ({
+          ...item,
+          seller: {
+            ...item.seller,
+            avatar: item.seller.avatar?.includes("images.unsplash.com") ? "" : (item.seller.avatar || ""),
+          },
+        }));
+        setListings(sanitized);
+      }
+    } catch {}
   }, []);
+
+  useEffect(() => {
+    refreshListings();
+  }, [refreshListings]);
 
   const showToast = (message: string, type: "success" | "info" | "error" = "success") => {
     const id = `toast-${Date.now()}`;
@@ -313,7 +324,6 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       seller: {
         ...newListing.seller,
         avatar: newListing.seller.avatar?.includes("images.unsplash.com") ? "" : (newListing.seller.avatar || ""),
-        isVerified: false,
       },
     };
     setListings((prev) => [listingWithStatus, ...prev]);
@@ -326,27 +336,50 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     showToast(`✓ Listing "${newListing.title.slice(0, 24)}..." published to marketplace feed!`, "success");
   };
 
-  const deleteListing = (listingId: string) => {
-    setListings((prev) => prev.filter((l) => l.id !== listingId));
-    try {
-      const stored = JSON.parse(localStorage.getItem("sefed_user_created_listings") || "[]");
-      localStorage.setItem(
-        "sefed_user_created_listings",
-        JSON.stringify(stored.filter((id: string) => id !== listingId))
-      );
-    } catch {}
-    showToast("Listing removed successfully.", "info");
+  const updateListing = (updatedListing: ProductListing) => {
+    setListings((prev) => prev.map((l) => (l.id === updatedListing.id ? updatedListing : l)));
   };
 
-  const toggleListingStatus = (listingId: string) => {
+  const deleteListing = async (listingId: string) => {
+    try {
+      const res = await fetch(`/api/listings/${listingId}?userId=${encodeURIComponent(currentUser.id)}`, {
+        method: "DELETE",
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        showToast(data.error || "Could not delete listing.", "error");
+        return;
+      }
+      setListings((prev) => prev.filter((l) => l.id !== listingId));
+      try {
+        const stored = JSON.parse(localStorage.getItem("sefed_user_created_listings") || "[]");
+        localStorage.setItem(
+          "sefed_user_created_listings",
+          JSON.stringify(stored.filter((id: string) => id !== listingId))
+        );
+      } catch {}
+      showToast("Listing permanently removed.", "info");
+    } catch {
+      showToast("Network error while deleting listing.", "error");
+    }
+  };
+
+  const toggleListingStatus = async (listingId: string) => {
+    const target = listings.find((l) => l.id === listingId);
+    const nextStatus = target?.status === "SOLD" ? "ACTIVE" : "SOLD";
     setListings((prev) =>
-      prev.map((l) =>
-        l.id === listingId
-          ? { ...l, status: l.status === "SOLD" ? "ACTIVE" : "SOLD" }
-          : l
-      )
+      prev.map((l) => (l.id === listingId ? { ...l, status: nextStatus } : l))
     );
-    showToast("Listing status updated.", "success");
+    try {
+      await fetch(`/api/listings/${listingId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: currentUser.id, status: nextStatus }),
+      });
+      showToast(`Listing marked as ${nextStatus === "SOLD" ? "Sold" : "Active"}.`, "success");
+    } catch {
+      showToast("Failed to save listing status.", "error");
+    }
   };
 
   // Cart operations
@@ -419,8 +452,13 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
 
   const logout = () => {
     setIsLoggedIn(false);
+    setCurrentUser(DEFAULT_USER);
+    setFavorites([]);
+    setOffers([]);
+    setUnreadSendersCount(0);
     try {
       localStorage.removeItem("sefed_is_logged_in");
+      localStorage.removeItem("sefed_current_user");
     } catch {}
     showToast("You have been signed out.", "info");
   };
@@ -428,6 +466,19 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
   const [offers, setOffers] = useState<CustomOffer[]>([]);
 
   const [deliveries, setDeliveries] = useState<ActiveDelivery[]>([]);
+
+  // Sync favorites from SQLite when logged in
+  useEffect(() => {
+    if (!isLoggedIn || !currentUser?.id || currentUser.id === "guest-user") return;
+    fetch(`/api/favorites?userId=${encodeURIComponent(currentUser.id)}`)
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.success && Array.isArray(data.listingIds)) {
+          setFavorites(data.listingIds);
+        }
+      })
+      .catch(() => {});
+  }, [isLoggedIn, currentUser?.id]);
 
   // Load favorites, user, language, and cart from localStorage
   useEffect(() => {
@@ -510,12 +561,19 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     setFavorites((prev) => {
       const next = prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id];
       try {
-        localStorage.setItem("sefed_favorites", JSON.stringify(next));
-      } catch {
-        // ignore
-      }
+        const storageKey = isLoggedIn && currentUser?.id ? `sefed_favorites_${currentUser.id}` : "sefed_favorites";
+        localStorage.setItem(storageKey, JSON.stringify(next));
+      } catch {}
       return next;
     });
+
+    if (isLoggedIn && currentUser?.id && currentUser.id !== "guest-user") {
+      fetch("/api/favorites", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: currentUser.id, listingId: id }),
+      }).catch(() => {});
+    }
   };
 
   const isFavorite = (id: string) => favorites.includes(id);
@@ -629,8 +687,10 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
         isFavorite,
         listings,
         addListing,
+        updateListing,
         deleteListing,
         toggleListingStatus,
+        refreshListings,
         cart,
         addToCart,
         removeFromCart,

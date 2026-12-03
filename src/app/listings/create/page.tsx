@@ -27,18 +27,18 @@ import {
 export default function CreateListingPage() {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const { addListing, currentUser, isLoggedIn, showToast } = useMarketplace();
+  const { addListing, currentUser, isLoggedIn, isAuthReady, showToast } = useMarketplace();
 
-  // Authentication Guard: Redirect to login if not logged in
+  // Authentication Guard: Redirect to login only after auth state hydrates
   useEffect(() => {
-    if (!isLoggedIn) {
+    if (isAuthReady && !isLoggedIn) {
       showToast("Please sign in or register to publish free ads on Sefed Market.", "info");
       router.replace("/auth/login?redirect=/listings/create");
     }
-  }, [isLoggedIn, router, showToast]);
+  }, [isAuthReady, isLoggedIn, router, showToast]);
 
   const [title, setTitle] = useState("");
-  const [category, setCategory] = useState("smartphones");
+  const [category, setCategory] = useState("phones");
   const [subcategory, setSubcategory] = useState("");
   const [price, setPrice] = useState("");
   const [isNegotiable, setIsNegotiable] = useState(true);
@@ -49,9 +49,7 @@ export default function CreateListingPage() {
   const [description, setDescription] = useState("");
   const [allowBarter, setAllowBarter] = useState(true);
   const [wishlist, setWishlist] = useState("");
-  const [images, setImages] = useState<string[]>([
-    "https://images.unsplash.com/photo-1632661674596-df8be070a5c5?w=800&auto=format&fit=crop&q=80",
-  ]);
+  const [images, setImages] = useState<string[]>([]);
   const [isUploading, setIsUploading] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isSuccess, setIsSuccess] = useState(false);
@@ -124,51 +122,15 @@ export default function CreateListingPage() {
       return;
     }
 
+    if (images.length === 0) {
+      showToast("Please upload at least 1 photo of your product before publishing.", "error");
+      return;
+    }
+
     setIsSubmitting(true);
 
-    const newListingObj: ProductListing = {
-      id: `lst-${Date.now()}`,
-      title,
-      price: Number(price) || 0,
-      isNegotiable,
-      condition,
-      categorySlug: category,
-      subcategory: subcategory || selectedCategoryObj?.subcategories[0] || "General",
-      city: city || "Addis Ababa",
-      kebele: kebele || "Bole",
-      landmark: landmark || `${kebele} Center`,
-      description: description || "Inspected item in great condition, ready for direct cash purchase or barter across Ethiopia.",
-      allowBarter,
-      wishlist: wishlist || (allowBarter ? "Open to device trade proposals" : ""),
-      allowCash: true,
-      images: images.length > 0 ? images : [
-        "https://images.unsplash.com/photo-1511707171634-5f897ff02aa9?w=800&auto=format&fit=crop&q=80",
-      ],
-      seller: {
-        id: currentUser.id,
-        name: currentUser.name,
-        phone: currentUser.phone,
-        whatsapp: currentUser.phone,
-        city: currentUser.city || city,
-        kebele: currentUser.kebele || kebele,
-        isVerified: false,
-        verificationStatus: currentUser.verificationStatus || "UNVERIFIED",
-        sellerTier: currentUser.sellerTier,
-        memberSince: currentUser.memberSince || "Nov 2026",
-        rating: currentUser.rating || 5.0,
-        completedDeals: currentUser.completedTrades || 0,
-        avatar: currentUser.avatarUrl || "",
-      },
-      postedDate: "Just now",
-      views: 1,
-      isFeatured: false,
-    };
-
-    // Add to marketplace context
-    addListing(newListingObj);
-
     try {
-      await fetch("/api/listings", {
+      const res = await fetch("/api/listings", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -177,28 +139,50 @@ export default function CreateListingPage() {
           isNegotiable,
           condition,
           category,
-          subcategory: newListingObj.subcategory,
+          subcategory: subcategory || selectedCategoryObj?.subcategories[0] || "General",
           city,
           kebele,
           landmark,
-          description,
+          description:
+            description ||
+            "Inspected item in great condition, ready for direct cash purchase or barter across Ethiopia.",
           allowBarter,
-          wishlist,
+          wishlist: wishlist || (allowBarter ? "Open to device trade proposals" : ""),
           images,
+          sellerId: currentUser.id,
           sellerName: currentUser.name,
           sellerPhone: currentUser.phone,
+          sellerEmail: currentUser.email,
         }),
       });
-    } catch {
-      // offline fallback
-    }
 
-    setIsSubmitting(false);
-    setIsSuccess(true);
-    setTimeout(() => {
-      router.push("/dashboard?tab=ads");
-    }, 2000);
+      const data = await res.json();
+      if (!res.ok || !data.success || !data.listing) {
+        showToast(data.error || "Could not publish listing. Please try again.", "error");
+        setIsSubmitting(false);
+        return;
+      }
+
+      // Sync the real SQLite-backed listing (with real UUID) into marketplace context
+      addListing(data.listing);
+      setIsSubmitting(false);
+      setIsSuccess(true);
+      setTimeout(() => {
+        router.push("/dashboard?tab=ads");
+      }, 1800);
+    } catch {
+      showToast("Network error while publishing listing. Please try again.", "error");
+      setIsSubmitting(false);
+    }
   };
+
+  if (!isAuthReady) {
+    return (
+      <div className="min-h-[60vh] flex items-center justify-center">
+        <div className="w-8 h-8 border-2 border-[#0e623a] border-t-transparent rounded-full animate-spin" />
+      </div>
+    );
+  }
 
   // If user is not authenticated, render secure gatekeeper view
   if (!isLoggedIn) {
