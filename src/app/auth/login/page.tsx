@@ -71,8 +71,8 @@ function LoginContent() {
 
       const payload =
         loginMethod === "email"
-          ? { email: email.trim().toLowerCase() }
-          : { phone: formattedPhone };
+          ? { email: email.trim().toLowerCase(), password }
+          : { phone: formattedPhone, password };
 
       const res = await fetch("/api/auth/login", {
         method: "POST",
@@ -82,7 +82,7 @@ function LoginContent() {
 
       const data = await res.json();
 
-      if (data.success && data.user) {
+      if (res.ok && data.success && data.user) {
         const loggedUser: ActiveUser = {
           id: data.user.id,
           name: data.user.name,
@@ -91,10 +91,15 @@ function LoginContent() {
           role: data.user.role || "BUYER",
           city: data.user.city || "Addis Ababa",
           kebele: data.user.kebele || "Bole",
+          landmark: data.user.landmark || undefined,
           avatarUrl: data.user.avatarUrl || "",
+          businessName: data.user.businessName || undefined,
+          bio: data.user.bio || undefined,
+          preferredLanguage: data.user.preferredLanguage || undefined,
           rating: data.user.rating || 5.0,
           completedTrades: data.user.completedTrades || 0,
-          walletBalance: data.user.walletBalance || 0,
+          walletBalance: 0,
+          memberSince: data.user.memberSince || "2026",
           verificationStatus: data.user.verificationStatus || "VERIFIED",
           sellerTier: data.user.role === "MERCHANT" ? "Verified Seller" : "Individual Trader",
         };
@@ -103,45 +108,10 @@ function LoginContent() {
         showToast(`Welcome back, ${loggedUser.name}!`, "success");
         router.push(redirectUrl);
       } else {
-        // Fallback local session if API database is offline
-        const cleanName = loginMethod === "email" ? email.split("@")[0] : `Customer ${cleanDigits.slice(-4)}`;
-        const fallbackUser: ActiveUser = {
-          id: `usr-${Date.now()}`,
-          name: cleanName.charAt(0).toUpperCase() + cleanName.slice(1),
-          email: loginMethod === "email" ? email.trim() : undefined,
-          phone: formattedPhone,
-          role: "BUYER",
-          city: "Addis Ababa",
-          kebele: "Bole",
-          avatarUrl: "",
-          rating: 5.0,
-          completedTrades: 0,
-          walletBalance: 0,
-          verificationStatus: "VERIFIED",
-          sellerTier: "Individual Trader",
-        };
-        login(fallbackUser);
-        showToast(`Welcome back, ${fallbackUser.name}!`, "success");
-        router.push(redirectUrl);
+        setErrorMessage(data.error || "Invalid credentials. Please check your phone/email and password.");
       }
     } catch {
-      // Graceful offline fallback
-      const cleanDigits = phone.replace(/\D/g, "").replace(/^0/, "");
-      const cleanName = loginMethod === "email" ? email.split("@")[0] : `Customer ${cleanDigits.slice(-4) || "Trader"}`;
-      const fallbackUser: ActiveUser = {
-        id: `usr-${Date.now()}`,
-        name: cleanName.charAt(0).toUpperCase() + cleanName.slice(1),
-        email: loginMethod === "email" ? email.trim() : undefined,
-        phone: `+251${cleanDigits || "911000000"}`,
-        role: "BUYER",
-        city: "Addis Ababa",
-        kebele: "Central",
-        walletBalance: 0,
-        verificationStatus: "UNVERIFIED",
-        sellerTier: "Individual Trader",
-      };
-      login(fallbackUser);
-      router.push(redirectUrl);
+      setErrorMessage("Unable to connect to authentication service. Please try again.");
     } finally {
       setIsSubmitting(false);
     }

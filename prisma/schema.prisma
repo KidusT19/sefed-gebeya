@@ -18,6 +18,9 @@ model User {
   kebele          String?
   landmark        String?
   avatarUrl       String?
+  businessName    String?
+  bio             String?
+  preferredLanguage String?   @default("en")
   rating          Float       @default(5.0)
   completedTrades Int         @default(0)
   createdAt       DateTime    @default(now())
@@ -26,6 +29,7 @@ model User {
   // Relations
   driverKyc       DriverKyc?
   listings        Listing[]
+  favorites       Favorite[]
   sentTradeOffers TradeOffer[]          @relation("SentTrades")
   receivedOffers  TradeOffer[]          @relation("ReceivedTrades")
   cycleEntries    TradeCycleParticipant[]
@@ -66,7 +70,9 @@ model Listing {
   title           String
   description     String
   price           Float         // Estimated market value in ETB
+  isNegotiable    Boolean       @default(true)
   condition       String        @default("GOOD") // BRAND_NEW, LIKE_NEW, EXCELLENT, GOOD, FAIR
+  subcategory     String?
   allowBarter     Boolean       @default(true)
   allowCashBuy    Boolean       @default(true)
   targetWishlist  String?       // Description of items accepted in trade
@@ -75,6 +81,7 @@ model Listing {
   landmark        String?       // e.g. "Near Posta Bet", "Behind Stadium"
   imageUrls       String        // JSON stringified array of image URLs
   status          String        @default("AVAILABLE") // AVAILABLE, IN_TRADE, SOLD, ARCHIVED
+  views           Int           @default(0)
   userId          String
   user            User          @relation(fields: [userId], references: [id], onDelete: Cascade)
   categoryId      String
@@ -82,6 +89,7 @@ model Listing {
   createdAt       DateTime      @default(now())
   updatedAt       DateTime      @updatedAt
 
+  favorites           Favorite[]
   targetTradeOffers   TradeOffer[]  @relation("TargetListing")
   offeredTradeOffers  TradeOffer[]  @relation("OfferedListing")
   cycleOffered        TradeCycleParticipant[] @relation("OfferedInCycle")
@@ -89,18 +97,33 @@ model Listing {
   deliveryOrders      DeliveryOrder[]
 }
 
+model Favorite {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  listingId String
+  listing   Listing  @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([userId, listingId])
+}
+
 model TradeOffer {
   id                String      @id @default(uuid())
+  offerType         String      @default("BARTER") // BARTER, CASH_OFFER
   targetListingId   String
-  targetListing     Listing     @relation("TargetListing", fields: [targetListingId], references: [id])
-  offeredListingId  String
-  offeredListing    Listing     @relation("OfferedListing", fields: [offeredListingId], references: [id])
+  targetListing     Listing     @relation("TargetListing", fields: [targetListingId], references: [id], onDelete: Cascade)
+  offeredListingId  String?
+  offeredListing    Listing?    @relation("OfferedListing", fields: [offeredListingId], references: [id], onDelete: SetNull)
+  offeredListingIds String      @default("[]") // JSON array of offered listing IDs for multi-item barter
   initiatorId       String
-  initiator         User        @relation("SentTrades", fields: [initiatorId], references: [id])
+  initiator         User        @relation("SentTrades", fields: [initiatorId], references: [id], onDelete: Cascade)
   receiverId        String
-  receiver          User        @relation("ReceivedTrades", fields: [receiverId], references: [id])
+  receiver          User        @relation("ReceivedTrades", fields: [receiverId], references: [id], onDelete: Cascade)
+  offeredCashAmount Float       @default(0.0) // For direct cash offers
   cashTopUpAmount   Float       @default(0.0) // Positive: initiator pays top-up. Negative: receiver pays.
-  status            String      @default("PENDING") // PENDING, NEGOTIATING, ACCEPTED, IN_ESCROW, COMPLETED, CANCELLED
+  meetupLandmark    String?
+  status            String      @default("PENDING") // PENDING, COUNTERED, ACCEPTED, DECLINED, COMPLETED, CANCELLED
   notes             String?
   createdAt         DateTime    @default(now())
   updatedAt         DateTime    @updatedAt
@@ -204,7 +227,9 @@ model ChatMessage {
 model Review {
   id            String    @id @default(uuid())
   sellerId      String
+  listingId     String?
   author        String
+  city          String?
   kebele        String
   rating        Int       @default(5)
   dealType      String    @default("Verified Deal")

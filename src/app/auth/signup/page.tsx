@@ -76,6 +76,21 @@ function SignUpContent() {
     setIsSubmitting(true);
     const formattedPhone = formatEthiopianPhone(cleanDigits);
 
+    // Check if phone or email is already registered before sending OTP
+    try {
+      const checkParams = new URLSearchParams({ phone: formattedPhone });
+      if (email.trim()) checkParams.set("email", email.trim().toLowerCase());
+      const checkRes = await fetch(`/api/auth/signup?${checkParams.toString()}`);
+      const checkData = await checkRes.json();
+      if (checkData.exists) {
+        setError(checkData.message || "An account with these details already exists.");
+        setIsSubmitting(false);
+        return;
+      }
+    } catch {
+      // proceed to verify step; POST /api/auth/signup will enforce uniqueness too
+    }
+
     // Attempt Firebase Phone Auth SMS
     try {
       const fbResult = await sendFirebasePhoneOtp(formattedPhone, "recaptcha-container");
@@ -142,46 +157,57 @@ function SignUpContent() {
     const cleanDigits = phone.replace(/\D/g, "").replace(/^0/, "");
     const formattedPhone = `+251${cleanDigits}`;
 
-    const newUser: ActiveUser = {
-      id: `usr-${Date.now()}`,
-      name: fullName.trim(),
-      email: email.trim() ? email.trim().toLowerCase() : undefined,
-      phone: formattedPhone,
-      role,
-      city,
-      kebele: landmark.trim() ? `${city} (${landmark.trim()})` : city,
-      landmark: landmark.trim() || `${city} Center`,
-      avatarUrl: "",
-      rating: 5.0,
-      completedTrades: 0,
-      walletBalance: 0,
-      verificationStatus: role === "MERCHANT" ? "PENDING" : "UNVERIFIED",
-      sellerTier: role === "MERCHANT" ? "Verified Seller" : "Individual Trader",
-      businessName: role === "MERCHANT" ? fullName.trim() : undefined,
-      memberSince: new Date().toLocaleDateString("en-US", { month: "short", year: "numeric" }),
-    };
-
-    // Post to API
     try {
-      await fetch("/api/auth/login", {
+      const res = await fetch("/api/auth/signup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name: newUser.name,
-          email: newUser.email,
-          phone: newUser.phone,
-          role: newUser.role,
-          city: newUser.city,
-          kebele: newUser.kebele,
-          landmark: newUser.landmark,
+          name: fullName.trim(),
+          email: email.trim() ? email.trim().toLowerCase() : undefined,
+          phone: formattedPhone,
+          password,
+          role,
+          city,
+          kebele: landmark.trim() ? `${city} (${landmark.trim()})` : city,
+          landmark: landmark.trim() || `${city} Center`,
         }),
       });
-    } catch {}
 
-    login(newUser);
-    setIsSubmitting(false);
-    showToast(`✓ Account created successfully! Welcome to Sefed Market, ${newUser.name}.`, "success");
-    router.push(redirectUrl);
+      const data = await res.json();
+
+      if (!res.ok || !data.success || !data.user) {
+        setError(data.error || "Could not create account. Please try again.");
+        setIsSubmitting(false);
+        return;
+      }
+
+      const createdUser: ActiveUser = {
+        id: data.user.id,
+        name: data.user.name,
+        email: data.user.email,
+        phone: data.user.phone,
+        role: data.user.role,
+        city: data.user.city,
+        kebele: data.user.kebele,
+        landmark: data.user.landmark,
+        avatarUrl: data.user.avatarUrl || "",
+        rating: data.user.rating ?? 5.0,
+        completedTrades: data.user.completedTrades ?? 0,
+        walletBalance: 0,
+        verificationStatus: role === "MERCHANT" ? "PENDING" : "UNVERIFIED",
+        sellerTier: role === "MERCHANT" ? "Verified Seller" : "Individual Trader",
+        businessName: data.user.businessName,
+        memberSince: data.user.memberSince || new Date().toLocaleDateString("en-US", { month: "short", year: "numeric" }),
+      };
+
+      login(createdUser);
+      setIsSubmitting(false);
+      showToast(`✓ Account created successfully! Welcome to Sefed Market, ${createdUser.name}.`, "success");
+      router.push(redirectUrl);
+    } catch {
+      setError("Network error while creating your account. Please try again.");
+      setIsSubmitting(false);
+    }
   };
 
   const loginLink = `/auth/login${redirectUrl !== "/dashboard" ? `?redirect=${encodeURIComponent(redirectUrl)}` : ""}`;

@@ -1,14 +1,28 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import {
+  hashPassword,
+  isLegacyPlaceholderHash,
+  normalizeEthiopianPhone,
+  sanitizeUser,
+  verifyPassword,
+} from "@/lib/auth";
 
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const { phone, email, role, name, kebele } = body;
+    const { phone, email, password } = body;
 
     if (!phone && !email) {
       return NextResponse.json(
         { success: false, error: "Please provide either an email or mobile number." },
+        { status: 400 }
+      );
+    }
+
+    if (!password || String(password).length < 4) {
+      return NextResponse.json(
+        { success: false, error: "Please enter your password (minimum 4 characters)." },
         { status: 400 }
       );
     }
@@ -21,49 +35,42 @@ export async function POST(req: Request) {
         where: { email: cleanEmail },
       });
     } else if (phone && phone.trim()) {
-      const cleanPhone = phone.replace(/\s+/g, "");
+      const cleanPhone = normalizeEthiopianPhone(phone);
       user = await prisma.user.findFirst({
         where: { phone: cleanPhone },
       });
     }
 
     if (!user) {
-      const cleanEmail = email ? email.toLowerCase().trim() : null;
-      const cleanPhone = phone
-        ? phone.replace(/\s+/g, "")
-        : `+2519${Math.floor(10000000 + Math.random() * 90000000)}`;
-
-      user = await prisma.user.create({
-        data: {
-          name: name || (cleanEmail ? cleanEmail.split("@")[0] : `Customer ${cleanPhone.slice(-4)}`),
-          email: cleanEmail,
-          phone: cleanPhone,
-          passwordHash: "secure_hash",
-          role: role || "BUYER",
-          city: "Addis Ababa",
-          kebele: kebele || "Bole",
-          landmark: "Central",
-          rating: 5.0,
-          completedTrades: 0,
+      return NextResponse.json(
+        {
+          success: false,
+          error: "No account found with those details. Please check your phone/email or create a free account.",
         },
+        { status: 401 }
+      );
+    }
+
+    // Verify salted scrypt password (seamlessly upgrading legacy seed placeholder hashes once)
+    if (isLegacyPlaceholderHash(user.passwordHash)) {
+      user = await prisma.user.update({
+        where: { id: user.id },
+        data: { passwordHash: hashPassword(String(password)) },
       });
+    } else {
+      const valid = verifyPassword(String(password), user.passwordHash);
+      if (!valid) {
+        return NextResponse.json(
+          { success: false, error: "Incorrect password. Please check your password and try again." },
+          { status: 401 }
+        );
+      }
     }
 
     return NextResponse.json({
       success: true,
       message: `Signed in successfully as ${user.name}`,
-      user: {
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        phone: user.phone,
-        role: user.role,
-        city: user.city,
-        kebele: user.kebele,
-        avatarUrl: user.avatarUrl,
-        rating: user.rating,
-        completedTrades: user.completedTrades,
-      },
+      user: sanitizeUser(user),
     });
   } catch (err: any) {
     console.error("Login API error:", err);
