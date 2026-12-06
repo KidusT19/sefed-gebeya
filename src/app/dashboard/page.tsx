@@ -57,6 +57,7 @@ function DashboardContent() {
     isLoggedIn,
     isAuthReady,
     updateUserProfile,
+    submitSellerVerification,
     showToast,
     listings,
     deleteListing,
@@ -126,6 +127,11 @@ function DashboardContent() {
   const [editBio, setEditBio] = useState(currentUser?.bio || "");
   const [editAvatarUrl, setEditAvatarUrl] = useState(currentUser?.avatarUrl || "");
   const [isSavingProfile, setIsSavingProfile] = useState(false);
+
+  // Seller KYC Submission State
+  const [kycDocType, setKycDocType] = useState<"KEBELE_ID" | "PASSPORT" | "TRADE_LICENSE" | "TIN_CERTIFICATE">("KEBELE_ID");
+  const [kycDocNumber, setKycDocNumber] = useState("");
+  const [isSubmittingKyc, setIsSubmittingKyc] = useState(false);
 
   useEffect(() => {
     if (currentUser) {
@@ -1037,6 +1043,88 @@ function DashboardContent() {
                 </button>
               </div>
             </form>
+
+            {/* Seller Identity Verification (KYC) Section */}
+            <div className="pt-6 border-t border-slate-100 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-sm font-black text-slate-900 flex items-center gap-1.5">
+                    <BadgeCheck className="w-4 h-4 text-amber-500" />
+                    <span>Seller Identity Verification (KYC)</span>
+                  </h4>
+                  <p className="text-xs text-slate-500">
+                    Submit your Ethiopian Kebele ID, Passport, or Trade License for moderator approval to earn a Verified Seller badge.
+                  </p>
+                </div>
+                <span
+                  className={`text-[11px] font-black px-3 py-1 rounded-full border ${
+                    currentUser?.verificationStatus === "VERIFIED"
+                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                      : currentUser?.verificationStatus === "PENDING"
+                      ? "bg-amber-50 text-amber-800 border-amber-200"
+                      : currentUser?.verificationStatus === "REJECTED"
+                      ? "bg-rose-50 text-rose-700 border-rose-200"
+                      : "bg-slate-100 text-slate-600 border-slate-200"
+                  }`}
+                >
+                  Status: {currentUser?.verificationStatus || "UNVERIFIED"}
+                </span>
+              </div>
+
+              {currentUser?.verificationStatus === "REJECTED" && currentUser.kycRejectionReason && (
+                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold">
+                  Moderator note: {currentUser.kycRejectionReason}
+                </div>
+              )}
+
+              {currentUser?.verificationStatus !== "VERIFIED" && (
+                <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-slate-700 block">Document Type</label>
+                    <select
+                      value={kycDocType}
+                      onChange={(e) => setKycDocType(e.target.value as any)}
+                      className="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-900"
+                    >
+                      <option value="KEBELE_ID">Kebele ID / National ID</option>
+                      <option value="PASSPORT">Ethiopian Passport</option>
+                      <option value="TRADE_LICENSE">Business Trade License</option>
+                      <option value="TIN_CERTIFICATE">TIN Certificate</option>
+                    </select>
+                  </div>
+                  <div className="space-y-1">
+                    <label className="text-[11px] font-bold text-slate-700 block">Document ID Number</label>
+                    <input
+                      type="text"
+                      value={kycDocNumber}
+                      onChange={(e) => setKycDocNumber(e.target.value)}
+                      placeholder="e.g. ETH-AA-482910"
+                      className="w-full px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs text-slate-900"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={isSubmittingKyc || !kycDocNumber.trim()}
+                    onClick={async () => {
+                      setIsSubmittingKyc(true);
+                      await submitSellerVerification({
+                        docType: kycDocType,
+                        docNumber: kycDocNumber.trim(),
+                        businessName: editBusinessName.trim() || undefined,
+                      });
+                      setIsSubmittingKyc(false);
+                    }}
+                    className="px-4 py-2 rounded-xl bg-[#0f172a] hover:bg-slate-800 text-white text-xs font-black cursor-pointer disabled:opacity-50"
+                  >
+                    {isSubmittingKyc
+                      ? "Submitting..."
+                      : currentUser?.verificationStatus === "PENDING"
+                      ? "Update Verification Submission"
+                      : "Submit for Review"}
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}

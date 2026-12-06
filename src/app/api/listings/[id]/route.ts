@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { formatPrismaListing } from "@/lib/listingFormatter";
+import { requireSessionUser } from "@/lib/session";
 
 export async function GET(
   req: Request,
@@ -42,6 +43,9 @@ export async function PATCH(
   context: { params: { id: string } }
 ) {
   try {
+    const { user, errorResponse } = await requireSessionUser();
+    if (errorResponse || !user) return errorResponse!;
+
     const id = context.params.id;
     const body = await req.json();
 
@@ -54,7 +58,7 @@ export async function PATCH(
       return NextResponse.json({ success: false, error: "Listing not found" }, { status: 404 });
     }
 
-    if (body.userId && existing.userId !== body.userId) {
+    if (existing.userId !== user.id && user.role !== "ADMIN") {
       return NextResponse.json(
         { success: false, error: "You are not authorized to edit this listing." },
         { status: 403 }
@@ -109,20 +113,21 @@ export async function PATCH(
 }
 
 export async function DELETE(
-  req: Request,
+  _req: Request,
   context: { params: { id: string } }
 ) {
   try {
+    const { user, errorResponse } = await requireSessionUser();
+    if (errorResponse || !user) return errorResponse!;
+
     const id = context.params.id;
-    const { searchParams } = new URL(req.url);
-    const userId = searchParams.get("userId");
 
     const existing = await prisma.listing.findUnique({ where: { id } });
     if (!existing) {
       return NextResponse.json({ success: false, error: "Listing not found" }, { status: 404 });
     }
 
-    if (userId && existing.userId !== userId) {
+    if (existing.userId !== user.id && user.role !== "ADMIN") {
       return NextResponse.json(
         { success: false, error: "You are not authorized to delete this listing." },
         { status: 403 }

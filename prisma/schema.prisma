@@ -21,6 +21,14 @@ model User {
   businessName    String?
   bio             String?
   preferredLanguage String?   @default("en")
+  verificationStatus String   @default("UNVERIFIED") // UNVERIFIED, PENDING, VERIFIED, REJECTED
+  kycDocType      String?
+  kycDocNumber    String?
+  kycFrontUrl     String?
+  kycBackUrl      String?
+  kycSubmittedAt  DateTime?
+  kycRejectionReason String?
+  isSuspended     Boolean     @default(false)
   rating          Float       @default(5.0)
   completedTrades Int         @default(0)
   createdAt       DateTime    @default(now())
@@ -30,6 +38,7 @@ model User {
   driverKyc       DriverKyc?
   listings        Listing[]
   favorites       Favorite[]
+  resetTokens     PasswordResetToken[]
   sentTradeOffers TradeOffer[]          @relation("SentTrades")
   receivedOffers  TradeOffer[]          @relation("ReceivedTrades")
   cycleEntries    TradeCycleParticipant[]
@@ -222,6 +231,16 @@ model ChatMessage {
   imageUrl       String?
   isRead         Boolean   @default(false)
   createdAt      DateTime  @default(now())
+}
+
+model PasswordResetToken {
+  id        String    @id @default(uuid())
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
 }
 
 model Review {

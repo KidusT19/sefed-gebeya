@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { formatRelativeDate } from "@/lib/listingFormatter";
+import { requireSessionUser } from "@/lib/session";
 
 export async function GET(req: Request) {
   try {
@@ -50,11 +51,13 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
+    const { user, errorResponse } = await requireSessionUser();
+    if (errorResponse || !user) return errorResponse!;
+
     const body = await req.json();
     const {
       sellerId,
       listingId,
-      author = "Verified Buyer",
       city = "Addis Ababa",
       kebele = "Bole",
       rating = 5,
@@ -69,13 +72,20 @@ export async function POST(req: Request) {
       );
     }
 
+    if (sellerId === user.id) {
+      return NextResponse.json(
+        { success: false, error: "You cannot review your own account." },
+        { status: 400 }
+      );
+    }
+
     const numericRating = Math.min(5, Math.max(1, Number(rating) || 5));
 
     const created = await prisma.review.create({
       data: {
         sellerId,
         listingId: listingId || null,
-        author: author.trim() || "Verified Buyer",
+        author: user.name,
         city,
         kebele,
         rating: numericRating,

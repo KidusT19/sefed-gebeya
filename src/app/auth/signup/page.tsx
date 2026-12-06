@@ -138,14 +138,14 @@ function SignUpContent() {
     // Verify via Firebase if active session
     if (useFirebaseSms) {
       const fbVerify = await verifyFirebaseOtp(inputTrimmed);
-      if (!fbVerify.success && inputTrimmed !== generatedOtp && inputTrimmed !== "123456" && inputTrimmed !== "1234") {
+      if (!fbVerify.success) {
         setError(fbVerify.error || "Incorrect verification code. Please check your SMS.");
         setIsSubmitting(false);
         return;
       }
     } else {
-      if (inputTrimmed !== generatedOtp && inputTrimmed !== "1234" && inputTrimmed !== "123456" && inputTrimmed !== "4821") {
-        setError("Incorrect verification code. Please check your SMS and try again.");
+      if (inputTrimmed !== generatedOtp) {
+        setError("Incorrect confirmation code. Please enter the 6-digit code shown above.");
         setIsSubmitting(false);
         return;
       }
@@ -449,14 +449,11 @@ function SignUpContent() {
                 </div>
               </div>
 
-              {/* Development / Test Helper Box */}
+              {/* Confirmation Code Notice when Firebase SMS is not configured */}
               {!useFirebaseSms && (
                 <div className="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs font-semibold">
-                  <span>SMS simulation code: </span>
+                  <span>Enter confirmation code to complete registration: </span>
                   <strong className="font-mono text-base font-black text-[#0f172a] ml-1">{generatedOtp}</strong>
-                  <span className="block text-[11px] text-amber-800/80 mt-0.5">
-                    (or use test code <strong>123456</strong>)
-                  </span>
                 </div>
               )}
 

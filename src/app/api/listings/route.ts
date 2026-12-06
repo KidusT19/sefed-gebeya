@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { normalizeEthiopianPhone } from "@/lib/auth";
 import { formatPrismaListing } from "@/lib/listingFormatter";
+import { requireSessionUser } from "@/lib/session";
 
 export async function GET(req: Request) {
   try {
@@ -64,32 +64,15 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
+    const { user, errorResponse } = await requireSessionUser();
+    if (errorResponse || !user) return errorResponse!;
+
     const body = await req.json();
 
     if (!body.title?.trim() || body.price === undefined || !body.kebele?.trim()) {
       return NextResponse.json(
         { success: false, error: "Missing required fields: title, price, and kebele are required." },
         { status: 400 }
-      );
-    }
-
-    // Resolve authenticated seller user accurately (by sellerId first, then phone/email)
-    let user = null;
-    if (body.sellerId && !String(body.sellerId).startsWith("guest")) {
-      user = await prisma.user.findUnique({ where: { id: String(body.sellerId) } }).catch(() => null);
-    }
-    if (!user && body.sellerPhone) {
-      const normalized = normalizeEthiopianPhone(body.sellerPhone);
-      user = await prisma.user.findFirst({ where: { phone: normalized } });
-    }
-    if (!user && body.sellerEmail) {
-      user = await prisma.user.findFirst({ where: { email: String(body.sellerEmail).toLowerCase().trim() } });
-    }
-
-    if (!user) {
-      return NextResponse.json(
-        { success: false, error: "Authenticated seller account not found. Please sign in again." },
-        { status: 401 }
       );
     }
 

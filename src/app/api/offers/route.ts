@@ -1,17 +1,20 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { requireSessionUser } from "@/lib/session";
 
 export async function GET(req: Request) {
   try {
+    const { user, errorResponse } = await requireSessionUser();
+    if (errorResponse || !user) return errorResponse!;
+
     const { searchParams } = new URL(req.url);
     const listingId = searchParams.get("listingId");
-    const userId = searchParams.get("userId");
 
-    const where: any = { offerType: "CASH_OFFER" };
+    const where: any = {
+      offerType: "CASH_OFFER",
+      OR: [{ initiatorId: user.id }, { receiverId: user.id }],
+    };
     if (listingId) where.targetListingId = listingId;
-    if (userId) {
-      where.OR = [{ initiatorId: userId }, { receiverId: userId }];
-    }
 
     const dbOffers = await prisma.tradeOffer.findMany({
       where,
@@ -52,8 +55,11 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
+    const { user, errorResponse } = await requireSessionUser();
+    if (errorResponse || !user) return errorResponse!;
+
     const body = await req.json();
-    const { listingId, offeredPrice, message, initiatorId } = body;
+    const { listingId, offeredPrice, message } = body;
 
     if (!listingId || !offeredPrice) {
       return NextResponse.json(
@@ -71,14 +77,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: "Listing not found" }, { status: 404 });
     }
 
-    if (!initiatorId || initiatorId === "guest-user") {
-      return NextResponse.json(
-        { success: false, error: "Please sign in to submit a cash offer." },
-        { status: 401 }
-      );
-    }
-
-    if (listing.userId === initiatorId) {
+    if (listing.userId === user.id) {
       return NextResponse.json(
         { success: false, error: "You cannot submit an offer on your own listing." },
         { status: 400 }
@@ -89,7 +88,7 @@ export async function POST(req: Request) {
       data: {
         offerType: "CASH_OFFER",
         targetListingId: listing.id,
-        initiatorId,
+        initiatorId: user.id,
         receiverId: listing.userId,
         offeredCashAmount: Number(offeredPrice),
         cashTopUpAmount: 0,
@@ -135,6 +134,9 @@ export async function POST(req: Request) {
 
 export async function PATCH(req: Request) {
   try {
+    const { user, errorResponse } = await requireSessionUser();
+    if (errorResponse || !user) return errorResponse!;
+
     const body = await req.json();
     const { offerId, status } = body;
 
@@ -143,6 +145,14 @@ export async function PATCH(req: Request) {
         { success: false, error: "offerId and status are required" },
         { status: 400 }
       );
+    }
+
+    const existing = await prisma.tradeOffer.findUnique({ where: { id: offerId } });
+    if (!existing) {
+      return NextResponse.json({ success: false, error: "Offer not found" }, { status: 404 });
+    }
+    if (existing.receiverId !== user.id && existing.initiatorId !== user.id && user.role !== "ADMIN") {
+      return NextResponse.json({ success: false, error: "Not authorized to update this offer." }, { status: 403 });
     }
 
     const updated = await prisma.tradeOffer.update({

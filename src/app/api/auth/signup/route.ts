@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { hashPassword, normalizeEthiopianPhone, sanitizeUser } from "@/lib/auth";
+import { setSessionCookie } from "@/lib/session";
 
 export async function GET(req: Request) {
   try {
@@ -67,7 +68,6 @@ export async function POST(req: Request) {
       );
     }
 
-    // Enforce unique phone and email
     if (cleanPhone) {
       const existingPhone = await prisma.user.findFirst({ where: { phone: cleanPhone } });
       if (existingPhone) {
@@ -102,12 +102,13 @@ export async function POST(req: Request) {
         kebele: kebele || city || "Bole",
         landmark: landmark || `${city || "Addis Ababa"} Center`,
         businessName: userRole === "MERCHANT" ? name.trim() : null,
+        verificationStatus: "UNVERIFIED",
         rating: 5.0,
         completedTrades: 0,
       },
     });
 
-    return NextResponse.json(
+    const res = NextResponse.json(
       {
         success: true,
         message: "Account created successfully!",
@@ -115,6 +116,8 @@ export async function POST(req: Request) {
       },
       { status: 201 }
     );
+    setSessionCookie(res, created.id, created.role);
+    return res;
   } catch (err: any) {
     console.error("Signup API error:", err);
     return NextResponse.json(

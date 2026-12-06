@@ -8,7 +8,7 @@ export interface Category {
   subcategories: string[];
 }
 
-export type VerificationStatus = "UNVERIFIED" | "PENDING" | "VERIFIED" | "OFFICIAL_STORE";
+export type VerificationStatus = "UNVERIFIED" | "PENDING" | "VERIFIED" | "REJECTED" | "OFFICIAL_STORE";
 export type SellerTier = "Individual Trader" | "Verified Seller" | "Official Merchant";
 
 export interface SellerVerificationDoc {

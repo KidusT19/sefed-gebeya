@@ -61,6 +61,8 @@ export interface ActiveUser {
   completedTrades?: number;
   walletBalance: number;
   verificationStatus?: VerificationStatus;
+  kycRejectionReason?: string;
+  isSuspended?: boolean;
   sellerTier?: SellerTier;
   businessName?: string;
   memberSince?: string;
@@ -450,7 +452,7 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     showToast(`✓ Welcome back, ${user.name}!`, "success");
   };
 
-  const logout = () => {
+  const logout = async () => {
     setIsLoggedIn(false);
     setCurrentUser(DEFAULT_USER);
     setFavorites([]);
@@ -459,6 +461,9 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     try {
       localStorage.removeItem("sefed_is_logged_in");
       localStorage.removeItem("sefed_current_user");
+    } catch {}
+    try {
+      await fetch("/api/auth/logout", { method: "POST" });
     } catch {}
     showToast("You have been signed out.", "info");
   };
@@ -480,57 +485,65 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
       .catch(() => {});
   }, [isLoggedIn, currentUser?.id]);
 
-  // Load favorites, user, language, and cart from localStorage
+  // Hydrate language, cart, and verified server session on mount
   useEffect(() => {
-    try {
-      // 1. Language persistence
-      const storedLang = (localStorage.getItem("sefed_language") || localStorage.getItem("sebez_language")) as Language | null;
-      if (storedLang && (storedLang === "en" || storedLang === "am" || storedLang === "om")) {
-        setLanguageState(storedLang);
-      }
-
-      // 2. Favorites persistence
-      const storedFavs = localStorage.getItem("sefed_favorites") || localStorage.getItem("sebez_favorites");
-      if (storedFavs) {
-        setFavorites(JSON.parse(storedFavs));
-      }
-
-      // 3. Current User & Auth persistence
-      const storedUser = localStorage.getItem("sefed_current_user") || localStorage.getItem("sebez_current_user");
-      const storedAuth = localStorage.getItem("sefed_is_logged_in") || localStorage.getItem("sebez_is_logged_in");
-      if (storedUser) {
-        try {
-          const parsed = JSON.parse(storedUser);
-          // Purge legacy demo balances (e.g. 14250, 28500, 5000)
-          if (parsed.walletBalance === 14250 || parsed.walletBalance === 28500 || parsed.walletBalance === 5000 || typeof parsed.walletBalance !== "number") {
-            parsed.walletBalance = 0;
-          }
-          // Purge legacy demo avatars from unsplash
-          if (parsed.avatarUrl && parsed.avatarUrl.includes("images.unsplash.com")) {
-            parsed.avatarUrl = "";
-          }
-          // If user has specific preferredLanguage and no explicit global preference was set yet
-          if (parsed.preferredLanguage && !storedLang) {
-            setLanguageState(parsed.preferredLanguage);
-          }
-          localStorage.setItem("sefed_current_user", JSON.stringify(parsed));
-          setCurrentUser(parsed);
-          if (storedAuth === "true") {
-            setIsLoggedIn(true);
-          }
-        } catch {
-          // ignore parsing error
+    let active = true;
+    async function initAuthAndPrefs() {
+      let storedLang: Language | null = null;
+      try {
+        storedLang = (localStorage.getItem("sefed_language") || localStorage.getItem("sebez_language")) as Language | null;
+        if (storedLang && (storedLang === "en" || storedLang === "am" || storedLang === "om")) {
+          setLanguageState(storedLang);
         }
+        const storedCart = localStorage.getItem("sefed_cart");
+        if (storedCart) {
+          setCart(JSON.parse(storedCart));
+        }
+      } catch {}
+
+      try {
+        const res = await fetch("/api/auth/me", { cache: "no-store" });
+        const data = await res.json();
+        if (!active) return;
+
+        if (data.success && data.authenticated && data.user) {
+          const verifiedUser: ActiveUser = {
+            ...data.user,
+            walletBalance: 0,
+            avatarUrl: data.user.avatarUrl?.includes("images.unsplash.com")
+              ? ""
+              : data.user.avatarUrl || "",
+          };
+          setCurrentUser(verifiedUser);
+          setIsLoggedIn(true);
+          if (verifiedUser.preferredLanguage && !storedLang) {
+            setLanguageState(verifiedUser.preferredLanguage);
+          }
+          try {
+            localStorage.setItem("sefed_current_user", JSON.stringify(verifiedUser));
+            localStorage.setItem("sefed_is_logged_in", "true");
+          } catch {}
+        } else {
+          setIsLoggedIn(false);
+          setCurrentUser(DEFAULT_USER);
+          try {
+            localStorage.removeItem("sefed_is_logged_in");
+            localStorage.removeItem("sefed_current_user");
+            const storedFavs = localStorage.getItem("sefed_favorites");
+            if (storedFavs) setFavorites(JSON.parse(storedFavs));
+          } catch {}
+        }
+      } catch {
+        // Keep guest state if server unreachable
+      } finally {
+        if (active) setIsAuthReady(true);
       }
-      const storedCart = localStorage.getItem("sefed_cart");
-      if (storedCart) {
-        setCart(JSON.parse(storedCart));
-      }
-    } catch {
-      // ignore
-    } finally {
-      setIsAuthReady(true);
     }
+
+    initAuthAndPrefs();
+    return () => {
+      active = false;
+    };
   }, []);
 
   const switchUserById = (userId: string) => {
@@ -638,31 +651,41 @@ export function MarketplaceProvider({ children }: { children: React.ReactNode })
     showToast("Profile details updated successfully!", "success");
   };
 
-  const submitSellerVerification = (doc: Omit<SellerVerificationDoc, "submittedAt" | "status">) => {
-    const isBusiness = doc.docType === "TRADE_LICENSE" || doc.docType === "TIN_CERTIFICATE";
+  const submitSellerVerification = async (doc: Omit<SellerVerificationDoc, "submittedAt" | "status">) => {
     const verificationDoc: SellerVerificationDoc = {
       ...doc,
       submittedAt: new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }),
-      status: "VERIFIED",
+      status: "PENDING",
     };
 
-    setCurrentUser((prev) => {
-      const updated: ActiveUser = {
-        ...prev,
-        verificationStatus: "VERIFIED",
-        sellerTier: isBusiness ? "Official Merchant" : "Verified Seller",
-        businessName: doc.businessName || prev.businessName,
-        kebeleIdNumber: doc.docType === "KEBELE_ID" ? doc.docNumber : prev.kebeleIdNumber,
-        tradeLicenseNumber: doc.docType === "TRADE_LICENSE" ? doc.docNumber : prev.tradeLicenseNumber,
-        tinNumber: doc.tinNumber || prev.tinNumber,
-        verificationDoc,
-      };
-      try {
-        localStorage.setItem("sefed_current_user", JSON.stringify(updated));
-      } catch {}
-      return updated;
-    });
-    showToast("✓ Identity verified! You are now a Verified Seller on Sefed Market.", "success");
+    try {
+      const res = await fetch("/api/user/kyc", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(doc),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.success) {
+        showToast(data.error || "Could not submit verification documents.", "error");
+        return;
+      }
+
+      setCurrentUser((prev) => {
+        const updated: ActiveUser = {
+          ...prev,
+          ...(data.user || {}),
+          verificationStatus: "PENDING",
+          verificationDoc,
+        };
+        try {
+          localStorage.setItem("sefed_current_user", JSON.stringify(updated));
+        } catch {}
+        return updated;
+      });
+      showToast("✓ Verification submitted! An administrator will review your documents shortly.", "success");
+    } catch {
+      showToast("Network error submitting verification.", "error");
+    }
   };
 
   const t = (key: string): string => {

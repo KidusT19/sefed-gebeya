@@ -60,7 +60,8 @@ export function formatPrismaListing(item: any): ProductListing {
       whatsapp: item.user.phone,
       city: item.user.city,
       kebele: item.user.kebele || item.kebele,
-      isVerified: Boolean(item.user.avatarUrl || item.user.completedTrades > 0),
+      isVerified: item.user.verificationStatus === "VERIFIED",
+      verificationStatus: item.user.verificationStatus || "UNVERIFIED",
       businessName: item.user.businessName || undefined,
       memberSince: item.user.createdAt
         ? new Date(item.user.createdAt).toLocaleDateString("en-US", { month: "short", year: "numeric" })

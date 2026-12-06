@@ -1,8 +1,11 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { requireAdminUser } from "@/lib/session";
 
 export async function GET() {
   try {
+    const { errorResponse } = await requireAdminUser();
+    if (errorResponse) return errorResponse;
     const [usersCount, listingsCount, activeListingsCount, tradesCount, messagesCount, reviewsCount, recentTrades] =
       await Promise.all([
         prisma.user.count(),

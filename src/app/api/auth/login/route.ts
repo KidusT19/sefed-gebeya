@@ -7,6 +7,7 @@ import {
   sanitizeUser,
   verifyPassword,
 } from "@/lib/auth";
+import { setSessionCookie } from "@/lib/session";
 
 export async function POST(req: Request) {
   try {
@@ -51,6 +52,16 @@ export async function POST(req: Request) {
       );
     }
 
+    if (user.isSuspended) {
+      return NextResponse.json(
+        {
+          success: false,
+          error: "This account has been suspended by moderation. Contact support for assistance.",
+        },
+        { status: 403 }
+      );
+    }
+
     // Verify salted scrypt password (seamlessly upgrading legacy seed placeholder hashes once)
     if (isLegacyPlaceholderHash(user.passwordHash)) {
       user = await prisma.user.update({
@@ -67,11 +78,13 @@ export async function POST(req: Request) {
       }
     }
 
-    return NextResponse.json({
+    const res = NextResponse.json({
       success: true,
       message: `Signed in successfully as ${user.name}`,
       user: sanitizeUser(user),
     });
+    setSessionCookie(res, user.id, user.role);
+    return res;
   } catch (err: any) {
     console.error("Login API error:", err);
     return NextResponse.json({ success: false, error: err.message }, { status: 500 });

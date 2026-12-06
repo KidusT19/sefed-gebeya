@@ -117,19 +117,47 @@ function LoginContent() {
     }
   };
 
-  const handleForgotPassword = () => {
+  const [resetLinkNotice, setResetLinkNotice] = useState<string | null>(null);
+
+  const handleForgotPassword = async () => {
+    setErrorMessage(null);
+    setResetLinkNotice(null);
+
     if (loginMethod === "email") {
-      if (email.trim() && email.includes("@")) {
-        showToast(`Password reset link sent to ${email}`, "info");
-      } else {
-        showToast("Please enter your email above to receive a reset link.", "error");
+      if (!email.trim() || !email.includes("@")) {
+        setErrorMessage("Please enter your registered email address first.");
+        return;
       }
     } else {
-      if (phone.trim()) {
-        showToast(`Password reset verification code sent via SMS to +251 ${phone}`, "info");
-      } else {
-        showToast("Please enter your Ethiopian mobile number above to receive an SMS code.", "error");
+      const digits = phone.replace(/\D/g, "").replace(/^0/, "");
+      if (digits.length < 9) {
+        setErrorMessage("Please enter your 9-digit Ethiopian mobile number first.");
+        return;
       }
+    }
+
+    try {
+      const cleanDigits = phone.replace(/\D/g, "").replace(/^0/, "");
+      const res = await fetch("/api/auth/forgot-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(
+          loginMethod === "email"
+            ? { email: email.trim().toLowerCase() }
+            : { phone: `+251${cleanDigits}` }
+        ),
+      });
+      const data = await res.json();
+      if (data.success) {
+        showToast(data.message || "Reset instructions issued.", "info");
+        if (data.devResetUrl) {
+          setResetLinkNotice(data.devResetUrl);
+        }
+      } else {
+        setErrorMessage(data.error || "Unable to issue reset token.");
+      }
+    } catch {
+      setErrorMessage("Network error requesting password reset.");
     }
   };
 
@@ -176,6 +204,18 @@ function LoginContent() {
             <div className="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-bold animate-in fade-in duration-200 flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
               <span>{errorMessage}</span>
+            </div>
+          )}
+
+          {resetLinkNotice && (
+            <div className="p-3.5 rounded-2xl bg-amber-50 border border-amber-300 text-amber-950 text-xs font-semibold space-y-1.5">
+              <div>Password reset token generated (valid for 30 minutes):</div>
+              <Link
+                href={resetLinkNotice}
+                className="inline-flex items-center gap-1 font-black text-[#0f172a] underline"
+              >
+                Open Password Reset Page &rarr;
+              </Link>
             </div>
           )}
 

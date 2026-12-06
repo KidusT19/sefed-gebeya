@@ -69,6 +69,15 @@ export function sanitizeUser(user: any) {
     businessName: user.businessName || undefined,
     bio: user.bio || undefined,
     preferredLanguage: user.preferredLanguage || "en",
+    verificationStatus: user.verificationStatus || "UNVERIFIED",
+    sellerTier:
+      user.role === "ADMIN"
+        ? "Official Merchant"
+        : user.verificationStatus === "VERIFIED"
+        ? "Verified Seller"
+        : "Individual Trader",
+    kycRejectionReason: user.kycRejectionReason || undefined,
+    isSuspended: Boolean(user.isSuspended),
     rating: user.rating ?? 5.0,
     completedTrades: user.completedTrades ?? 0,
     walletBalance: 0,

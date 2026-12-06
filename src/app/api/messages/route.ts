@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { requireSessionUser } from "@/lib/session";
 
 export interface ApiMessage {
   id: string;
@@ -32,60 +33,66 @@ export interface ApiConversation {
   updatedAt?: number;
 }
 
-// In-memory fallback and metadata cache
-let STORED_CONVERSATIONS: ApiConversation[] = [];
-
 export async function GET(req: Request) {
+  const { user, errorResponse } = await requireSessionUser();
+  if (errorResponse || !user) return errorResponse!;
+
+  const userId = user.id;
   const { searchParams } = new URL(req.url);
   const conversationId = searchParams.get("conversationId");
-  const userId = searchParams.get("userId");
   const markRead = searchParams.get("markRead") === "true";
 
   try {
-    // Automatically mark conversation messages as read when viewing with userId
-    if (conversationId && userId && markRead !== false) {
-      try {
-        await prisma.chatMessage.updateMany({
+    if (conversationId && markRead) {
+      await prisma.chatMessage
+        .updateMany({
           where: {
             conversationId,
             receiverId: userId,
             isRead: false,
           },
           data: { isRead: true },
-        });
-      } catch {}
+        })
+        .catch(() => {});
     }
 
-    // Calculate unread senders count for the current user
-    let unreadSendersCount = 0;
-    if (userId) {
-      try {
-        const unreadMsgs = await prisma.chatMessage.findMany({
-          where: {
-            receiverId: userId,
-            isRead: false,
-          },
-          select: { senderId: true },
-        });
-        unreadSendersCount = new Set(unreadMsgs.map((m) => m.senderId)).size;
-      } catch {}
-    }
+    const unreadMsgs = await prisma.chatMessage
+      .findMany({
+        where: {
+          receiverId: userId,
+          isRead: false,
+        },
+        select: { senderId: true },
+      })
+      .catch(() => []);
+    const unreadSendersCount = new Set(unreadMsgs.map((m) => m.senderId)).size;
 
-    // 1. Specific Conversation Messages
     if (conversationId) {
-      let dbMessages: any[] = [];
-      try {
-        dbMessages = await prisma.chatMessage.findMany({
-          where: { conversationId },
-          orderBy: { createdAt: "asc" },
-        });
-      } catch (dbErr) {
-        // Fallback to in-memory if db is busy
+      const dbMessages = await prisma.chatMessage.findMany({
+        where: {
+          conversationId,
+          OR: [{ senderId: userId }, { receiverId: userId }],
+        },
+        orderBy: { createdAt: "asc" },
+      });
+
+      const parts = conversationId.split("_");
+      const listingId = parts[1];
+      const buyerIdFromId = parts[2];
+
+      // Allow empty new conversation shell only if the user is the buyer in conv_{listingId}_{buyerId} or seller of listing
+      if (dbMessages.length === 0 && buyerIdFromId && buyerIdFromId !== userId) {
+        const listing = listingId
+          ? await prisma.listing.findUnique({ where: { id: listingId }, select: { userId: true } })
+          : null;
+        if (!listing || listing.userId !== userId) {
+          return NextResponse.json(
+            { success: false, error: "Not authorized to access this conversation." },
+            { status: 403 }
+          );
+        }
       }
 
-      const cachedConv = STORED_CONVERSATIONS.find((c) => c.id === conversationId);
-
-      // Merge messages from DB with cached conversation
       const formattedMessages: ApiMessage[] = dbMessages.map((m) => ({
         id: m.id,
         conversationId: m.conversationId,
@@ -99,61 +106,43 @@ export async function GET(req: Request) {
         createdAt: new Date(m.createdAt).getTime(),
       }));
 
-      // If DB had messages, use them; otherwise use memory
-      const messagesToReturn =
-        formattedMessages.length > 0 ? formattedMessages : (cachedConv?.messages || []);
-
-      if (cachedConv) {
-        cachedConv.messages = messagesToReturn;
-        return NextResponse.json({ success: true, conversation: cachedConv, unreadSendersCount });
-      }
-
-      // If conversation wasn't in memory yet, return a basic conversation shell
-      const shellConv: ApiConversation = {
-        id: conversationId,
-        participantName: "Trader",
-        participantRole: "seller",
-        participantKebele: "Adama, Ethiopia",
-        participantPhone: "",
-        itemTitle: "Product Exchange",
-        quickReplies: [],
-        messages: messagesToReturn,
-      };
-
-      return NextResponse.json({ success: true, conversation: shellConv, unreadSendersCount });
-    }
-
-    // 2. All Conversations for User or All Platform Conversations Reconstructed from Prisma SQLite
-    const convMap = new Map<string, any[]>();
-    try {
-      const allDbMsgs = await prisma.chatMessage.findMany({
-        where: userId
-          ? {
-              OR: [{ senderId: userId }, { receiverId: userId }],
-            }
-          : {},
-        orderBy: { createdAt: "asc" },
+      return NextResponse.json({
+        success: true,
+        conversation: {
+          id: conversationId,
+          participantName: "Trader",
+          participantRole: "seller",
+          participantKebele: "Ethiopia",
+          participantPhone: "",
+          itemTitle: "Product Exchange",
+          quickReplies: [],
+          messages: formattedMessages,
+        },
+        unreadSendersCount,
       });
-
-      for (const m of allDbMsgs) {
-        if (!convMap.has(m.conversationId)) {
-          convMap.set(m.conversationId, []);
-        }
-        convMap.get(m.conversationId)!.push(m);
-      }
-    } catch (dbErr) {
-      console.warn("Prisma conversation query error:", dbErr);
     }
 
-    // Load users and listings to enrich conversations with titles, prices, and avatars
-    let allUsers: any[] = [];
-    let allListings: any[] = [];
-    try {
-      [allUsers, allListings] = await Promise.all([
-        prisma.user.findMany(),
-        prisma.listing.findMany(),
-      ]);
-    } catch {}
+    const allDbMsgs = await prisma.chatMessage.findMany({
+      where: {
+        OR: [{ senderId: userId }, { receiverId: userId }],
+      },
+      orderBy: { createdAt: "asc" },
+    });
+
+    const convMap = new Map<string, any[]>();
+    for (const m of allDbMsgs) {
+      if (!convMap.has(m.conversationId)) convMap.set(m.conversationId, []);
+      convMap.get(m.conversationId)!.push(m);
+    }
+
+    const [allUsers, allListings] = await Promise.all([
+      prisma.user.findMany({
+        select: { id: true, name: true, phone: true, city: true, kebele: true },
+      }),
+      prisma.listing.findMany({
+        select: { id: true, title: true, price: true, city: true, kebele: true, imageUrls: true, userId: true },
+      }),
+    ]);
 
     const reconstructedConvs: ApiConversation[] = [];
 
@@ -163,10 +152,9 @@ export async function GET(req: Request) {
       const buyerIdFromId = parts[2];
 
       const otherMsg = msgs.find((m) => m.senderId !== userId);
-      const otherId = otherMsg ? otherMsg.senderId : (msgs[0].receiverId || buyerIdFromId);
+      const otherId = otherMsg ? otherMsg.senderId : msgs[0].receiverId || buyerIdFromId;
       const otherUser = allUsers.find((u) => u.id === otherId);
       const listing = allListings.find((l) => l.id === listingId);
-
       const isSeller = listing ? listing.userId === userId : false;
 
       let parsedImages: string[] = [];
@@ -191,42 +179,29 @@ export async function GET(req: Request) {
         createdAt: new Date(m.createdAt).getTime(),
       }));
 
-      const cached = STORED_CONVERSATIONS.find((c) => c.id === convId);
-
-      const conv: ApiConversation = {
+      reconstructedConvs.push({
         id: convId,
-        buyerId: isSeller ? otherId : (userId || buyerIdFromId),
-        sellerId: isSeller ? (userId || listing?.userId) : (listing?.userId || otherId),
-        participantName: otherUser ? otherUser.name : (otherMsg ? otherMsg.senderName : (cached?.participantName || "Trader")),
+        buyerId: isSeller ? otherId : userId,
+        sellerId: isSeller ? userId : listing?.userId || otherId,
+        participantName: otherUser ? otherUser.name : otherMsg ? otherMsg.senderName : "Trader",
         participantRole: isSeller ? "buyer" : "seller",
-        participantKebele: otherUser?.kebele || otherUser?.city || listing?.kebele || listing?.city || "Adama, Ethiopia",
-        participantPhone: otherUser?.phone || cached?.participantPhone || "",
-        itemTitle: listing ? listing.title : (cached?.itemTitle || "Product Exchange"),
-        itemPrice: listing ? listing.price : cached?.itemPrice,
-        itemImage: parsedImages[0] || cached?.itemImage || "",
+        participantKebele:
+          otherUser?.kebele || otherUser?.city || listing?.kebele || listing?.city || "Ethiopia",
+        participantPhone: otherUser?.phone || "",
+        itemTitle: listing ? listing.title : "Product Exchange",
+        itemPrice: listing ? listing.price : undefined,
+        itemImage: parsedImages[0] || "",
         listingId: listing?.id || listingId,
-        quickReplies: cached?.quickReplies || [
+        quickReplies: [
           "Is this item still available?",
           "Can we meet at a safe landmark in town?",
           "Are you open to a device swap with cash difference?",
         ],
         messages: formattedMsgs,
         updatedAt: formattedMsgs[formattedMsgs.length - 1]?.createdAt || Date.now(),
-      };
-
-      reconstructedConvs.push(conv);
+      });
     }
 
-    // Also include any cached conversations that might not have DB messages yet
-    for (const cached of STORED_CONVERSATIONS) {
-      if (!reconstructedConvs.some((c) => c.id === cached.id)) {
-        if (!userId || cached.buyerId === userId || cached.sellerId === userId) {
-          reconstructedConvs.push(cached);
-        }
-      }
-    }
-
-    // Sort conversations by latest message timestamp descending
     reconstructedConvs.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
 
     return NextResponse.json({
@@ -244,24 +219,11 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
+    const { user, errorResponse } = await requireSessionUser();
+    if (errorResponse || !user) return errorResponse!;
+
     const body = await req.json();
-    const {
-      conversationId,
-      text,
-      imageUrl,
-      senderId,
-      senderName,
-      receiverId,
-      buyerId,
-      sellerId,
-      participantName,
-      participantPhone,
-      participantKebele,
-      itemTitle,
-      itemPrice,
-      itemImage,
-      listingId,
-    } = body;
+    const { conversationId, text, imageUrl, receiverId } = body;
 
     const messageText = (text || "").trim();
     if (!conversationId || (!messageText && !imageUrl)) {
@@ -271,74 +233,32 @@ export async function POST(req: Request) {
       );
     }
 
-    // 1. Find or create in-memory conversation metadata
-    let convIndex = STORED_CONVERSATIONS.findIndex((c) => c.id === conversationId);
-    if (convIndex === -1) {
-      const newConv: ApiConversation = {
-        id: conversationId,
-        buyerId: buyerId || senderId,
-        sellerId: sellerId || receiverId,
-        participantName: participantName || "Trader",
-        participantRole: "seller",
-        participantKebele: participantKebele || "Public Landmark Meetup",
-        participantPhone: participantPhone || "+2519...",
-        itemTitle: itemTitle || "Product",
-        itemPrice,
-        itemImage,
-        listingId,
-        quickReplies: [
-          "Is this item still available?",
-          "Can we meet at a safe landmark in town?",
-          "Are you open to a device swap with cash difference?",
-        ],
-        messages: [],
-        updatedAt: Date.now(),
-      };
-      STORED_CONVERSATIONS.unshift(newConv);
-      convIndex = 0;
-    } else {
-      STORED_CONVERSATIONS[convIndex].updatedAt = Date.now();
-      if (buyerId) STORED_CONVERSATIONS[convIndex].buyerId = buyerId;
-      if (sellerId) STORED_CONVERSATIONS[convIndex].sellerId = sellerId;
-    }
-
-    // 2. Persist real message to Prisma SQLite database
-    let createdDbMsg: any = null;
-    try {
-      createdDbMsg = await prisma.chatMessage.create({
-        data: {
-          conversationId,
-          senderId: senderId || "user",
-          senderName: senderName || "Trader",
-          receiverId: receiverId || null,
-          text: messageText || (imageUrl ? "Attached payment screenshot" : ""),
-          imageUrl: imageUrl || null,
-        },
-      });
-    } catch (dbErr) {
-      // Fallback: continue with in-memory creation if SQLite write has lock
-    }
+    const createdDbMsg = await prisma.chatMessage.create({
+      data: {
+        conversationId,
+        senderId: user.id,
+        senderName: user.name,
+        receiverId: receiverId || null,
+        text: messageText || (imageUrl ? "Attached payment screenshot" : ""),
+        imageUrl: imageUrl || null,
+      },
+    });
 
     const newMsg: ApiMessage = {
-      id: createdDbMsg?.id || `msg-${Date.now()}`,
+      id: createdDbMsg.id,
       conversationId,
-      senderId: createdDbMsg?.senderId || senderId || "user",
-      senderName: createdDbMsg?.senderName || senderName || "Trader",
-      receiverId: createdDbMsg?.receiverId || receiverId,
-      text: messageText || (imageUrl ? "Attached payment screenshot" : ""),
-      imageUrl: createdDbMsg?.imageUrl || imageUrl || undefined,
-      time: createdDbMsg
-        ? new Date(createdDbMsg.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-        : new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-      createdAt: createdDbMsg ? new Date(createdDbMsg.createdAt).getTime() : Date.now(),
+      senderId: createdDbMsg.senderId,
+      senderName: createdDbMsg.senderName,
+      receiverId: createdDbMsg.receiverId || undefined,
+      text: createdDbMsg.text,
+      imageUrl: createdDbMsg.imageUrl || undefined,
+      time: new Date(createdDbMsg.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+      createdAt: new Date(createdDbMsg.createdAt).getTime(),
     };
-
-    STORED_CONVERSATIONS[convIndex].messages.push(newMsg);
 
     return NextResponse.json({
       success: true,
       message: newMsg,
-      conversation: STORED_CONVERSATIONS[convIndex],
     });
   } catch (error) {
     return NextResponse.json(
@@ -350,39 +270,34 @@ export async function POST(req: Request) {
 
 export async function PATCH(req: Request) {
   try {
+    const { user, errorResponse } = await requireSessionUser();
+    if (errorResponse || !user) return errorResponse!;
+
     const body = await req.json();
-    const { conversationId, userId } = body;
+    const { conversationId } = body;
 
-    if (conversationId && userId) {
-      try {
-        await prisma.chatMessage.updateMany({
-          where: {
-            conversationId,
-            receiverId: userId,
-            isRead: false,
-          },
-          data: { isRead: true },
-        });
-      } catch {}
+    if (conversationId) {
+      await prisma.chatMessage.updateMany({
+        where: {
+          conversationId,
+          receiverId: user.id,
+          isRead: false,
+        },
+        data: { isRead: true },
+      });
     }
 
-    let unreadSendersCount = 0;
-    if (userId) {
-      try {
-        const unreadMsgs = await prisma.chatMessage.findMany({
-          where: {
-            receiverId: userId,
-            isRead: false,
-          },
-          select: { senderId: true },
-        });
-        unreadSendersCount = new Set(unreadMsgs.map((m) => m.senderId)).size;
-      } catch {}
-    }
+    const unreadMsgs = await prisma.chatMessage.findMany({
+      where: {
+        receiverId: user.id,
+        isRead: false,
+      },
+      select: { senderId: true },
+    });
 
     return NextResponse.json({
       success: true,
-      unreadSendersCount,
+      unreadSendersCount: new Set(unreadMsgs.map((m) => m.senderId)).size,
     });
   } catch (error) {
     return NextResponse.json(

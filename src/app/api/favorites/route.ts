@@ -1,17 +1,14 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { requireSessionUser } from "@/lib/session";
 
-export async function GET(req: Request) {
+export async function GET() {
   try {
-    const { searchParams } = new URL(req.url);
-    const userId = searchParams.get("userId");
-
-    if (!userId || userId === "guest-user") {
-      return NextResponse.json({ success: true, listingIds: [] });
-    }
+    const { user, errorResponse } = await requireSessionUser();
+    if (errorResponse || !user) return errorResponse!;
 
     const favs = await prisma.favorite.findMany({
-      where: { userId },
+      where: { userId: user.id },
       select: { listingId: true },
       orderBy: { createdAt: "desc" },
     });
@@ -27,18 +24,21 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
-    const body = await req.json();
-    const { userId, listingId } = body;
+    const { user, errorResponse } = await requireSessionUser();
+    if (errorResponse || !user) return errorResponse!;
 
-    if (!userId || !listingId || userId === "guest-user") {
+    const body = await req.json();
+    const { listingId } = body;
+
+    if (!listingId) {
       return NextResponse.json(
-        { success: false, error: "Valid userId and listingId are required." },
+        { success: false, error: "listingId is required." },
         { status: 400 }
       );
     }
 
     const existing = await prisma.favorite.findUnique({
-      where: { userId_listingId: { userId, listingId } },
+      where: { userId_listingId: { userId: user.id, listingId } },
     });
 
     if (existing) {
@@ -46,7 +46,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: true, saved: false });
     } else {
       await prisma.favorite.create({
-        data: { userId, listingId },
+        data: { userId: user.id, listingId },
       });
       return NextResponse.json({ success: true, saved: true });
     }

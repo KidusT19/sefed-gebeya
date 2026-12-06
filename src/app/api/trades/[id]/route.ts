@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { formatPrismaListing } from "@/lib/listingFormatter";
+import { requireSessionUser } from "@/lib/session";
 
 async function hydrateOne(offer: any) {
   let offeredIds: string[] = [];
@@ -59,6 +60,9 @@ export async function GET(
   context: { params: { id: string } }
 ) {
   try {
+    const { user, errorResponse } = await requireSessionUser();
+    if (errorResponse || !user) return errorResponse!;
+
     const offer = await prisma.tradeOffer.findUnique({
       where: { id: context.params.id },
       include: {
@@ -70,6 +74,13 @@ export async function GET(
 
     if (!offer) {
       return NextResponse.json({ success: false, error: "Trade offer not found" }, { status: 404 });
+    }
+
+    if (offer.initiatorId !== user.id && offer.receiverId !== user.id && user.role !== "ADMIN") {
+      return NextResponse.json(
+        { success: false, error: "Not authorized to view this deal room." },
+        { status: 403 }
+      );
     }
 
     return NextResponse.json({
@@ -86,8 +97,11 @@ export async function PATCH(
   context: { params: { id: string } }
 ) {
   try {
+    const { user, errorResponse } = await requireSessionUser();
+    if (errorResponse || !user) return errorResponse!;
+
     const body = await req.json();
-    const { userId, status, cashTopUpAmount, offeredCashAmount, notes } = body;
+    const { status, cashTopUpAmount, offeredCashAmount, notes } = body;
 
     const existing = await prisma.tradeOffer.findUnique({
       where: { id: context.params.id },
@@ -97,8 +111,36 @@ export async function PATCH(
       return NextResponse.json({ success: false, error: "Trade offer not found" }, { status: 404 });
     }
 
-    if (userId && existing.initiatorId !== userId && existing.receiverId !== userId) {
+    const isInitiator = existing.initiatorId === user.id;
+    const isReceiver = existing.receiverId === user.id;
+    if (!isInitiator && !isReceiver && user.role !== "ADMIN") {
       return NextResponse.json({ success: false, error: "Not authorized for this trade." }, { status: 403 });
+    }
+
+    if (status === "DECLINED" || status === "COUNTERED") {
+      if (!isReceiver && user.role !== "ADMIN") {
+        return NextResponse.json(
+          { success: false, error: "Only the seller can decline or counter this proposal." },
+          { status: 403 }
+        );
+      }
+    } else if (status === "CANCELLED") {
+      if (!isInitiator && user.role !== "ADMIN") {
+        return NextResponse.json(
+          { success: false, error: "Only the proposer can cancel this proposal." },
+          { status: 403 }
+        );
+      }
+    } else if (status === "ACCEPTED") {
+      if (existing.status === "COUNTERED" && !isInitiator && !isReceiver) {
+        return NextResponse.json({ success: false, error: "Not authorized." }, { status: 403 });
+      }
+      if (existing.status === "PENDING" && !isReceiver && user.role !== "ADMIN") {
+        return NextResponse.json(
+          { success: false, error: "Only the seller can accept a pending proposal." },
+          { status: 403 }
+        );
+      }
     }
 
     const updated = await prisma.tradeOffer.update({

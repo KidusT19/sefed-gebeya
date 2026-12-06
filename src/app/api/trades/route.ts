@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { formatPrismaListing } from "@/lib/listingFormatter";
+import { requireSessionUser } from "@/lib/session";
 
 async function hydrateTradeOffer(offer: any) {
   let offeredIds: string[] = [];
@@ -54,18 +55,14 @@ async function hydrateTradeOffer(offer: any) {
   };
 }
 
-export async function GET(req: Request) {
+export async function GET() {
   try {
-    const { searchParams } = new URL(req.url);
-    const userId = searchParams.get("userId");
-
-    if (!userId || userId === "guest-user") {
-      return NextResponse.json({ success: true, trades: [] });
-    }
+    const { user, errorResponse } = await requireSessionUser();
+    if (errorResponse || !user) return errorResponse!;
 
     const rawTrades = await prisma.tradeOffer.findMany({
       where: {
-        OR: [{ initiatorId: userId }, { receiverId: userId }],
+        OR: [{ initiatorId: user.id }, { receiverId: user.id }],
       },
       include: {
         initiator: true,
@@ -90,21 +87,23 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   try {
+    const { user, errorResponse } = await requireSessionUser();
+    if (errorResponse || !user) return errorResponse!;
+
     const body = await req.json();
     const {
       offerType = "BARTER",
       targetListingId,
       offeredListingIds = [],
-      initiatorId,
       cashTopUpAmount = 0,
       offeredCashAmount = 0,
       meetupLandmark = "",
       notes = "",
     } = body;
 
-    if (!targetListingId || !initiatorId) {
+    if (!targetListingId) {
       return NextResponse.json(
-        { success: false, error: "targetListingId and initiatorId are required." },
+        { success: false, error: "targetListingId is required." },
         { status: 400 }
       );
     }
@@ -118,20 +117,14 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: "Target listing not found." }, { status: 404 });
     }
 
-    if (targetListing.userId === initiatorId) {
+    if (targetListing.userId === user.id) {
       return NextResponse.json(
         { success: false, error: "You cannot submit a trade or offer on your own listing." },
         { status: 400 }
       );
     }
 
-    const initiator = await prisma.user.findUnique({ where: { id: initiatorId } });
-    if (!initiator) {
-      return NextResponse.json(
-        { success: false, error: "Authenticated account not found. Please sign in again." },
-        { status: 401 }
-      );
-    }
+    const initiator = user;
 
     const validOfferedIds = Array.isArray(offeredListingIds) ? offeredListingIds.filter(Boolean) : [];
     const primaryOfferedId = validOfferedIds[0] || null;
