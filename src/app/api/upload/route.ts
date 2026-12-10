@@ -1,10 +1,12 @@
 import { NextResponse } from "next/server";
 import { mkdir, writeFile } from "fs/promises";
 import path from "path";
+import { put } from "@vercel/blob";
 import { requireSessionUser } from "@/lib/session";
 
 const MAX_FILES = 5;
 const MAX_FILE_BYTES = 5 * 1024 * 1024; // 5MB per image
+const MAX_SERVERLESS_FALLBACK_BYTES = 1.5 * 1024 * 1024; // 1.5MB if Blob token unset
 
 const ALLOWED_MIME_TO_EXT: Record<string, string> = {
   "image/jpeg": ".jpg",
@@ -54,8 +56,13 @@ export async function POST(req: Request) {
       );
     }
 
-    const uploadsDir = path.join(process.cwd(), "public", "uploads");
-    await mkdir(uploadsDir, { recursive: true });
+    const useVercelBlob = Boolean(process.env.BLOB_READ_WRITE_TOKEN);
+    const isServerless = Boolean(process.env.VERCEL);
+
+    if (!useVercelBlob && !isServerless) {
+      const uploadsDir = path.join(process.cwd(), "public", "uploads");
+      await mkdir(uploadsDir, { recursive: true });
+    }
 
     const uploadedUrls: string[] = [];
 
@@ -86,10 +93,29 @@ export async function POST(req: Request) {
       }
 
       const cleanName = `${Date.now()}-${Math.random().toString(36).substring(2, 9)}${ext}`;
-      const uploadPath = path.join(uploadsDir, cleanName);
 
-      await writeFile(uploadPath, buffer);
-      uploadedUrls.push(`/uploads/${cleanName}`);
+      if (useVercelBlob) {
+        const blob = await put(`sefed-uploads/${cleanName}`, buffer, {
+          access: "public",
+          contentType: file.type,
+        });
+        uploadedUrls.push(blob.url);
+      } else if (isServerless) {
+        if (buffer.length > MAX_SERVERLESS_FALLBACK_BYTES) {
+          return NextResponse.json(
+            {
+              success: false,
+              error: "Image exceeds 1.5MB fallback limit. Configure BLOB_READ_WRITE_TOKEN for large uploads.",
+            },
+            { status: 400 }
+          );
+        }
+        uploadedUrls.push(`data:${file.type};base64,${buffer.toString("base64")}`);
+      } else {
+        const uploadPath = path.join(process.cwd(), "public", "uploads", cleanName);
+        await writeFile(uploadPath, buffer);
+        uploadedUrls.push(`/uploads/${cleanName}`);
+      }
     }
 
     return NextResponse.json({

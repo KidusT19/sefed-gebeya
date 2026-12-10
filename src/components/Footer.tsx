@@ -84,7 +84,7 @@ export default function Footer() {
             </h5>
             <ul className="space-y-1.5">
               <li>
-                <Link href="/listings?category=smartphones" className="hover:text-white transition-colors">
+                <Link href="/listings?category=phones" className="hover:text-white transition-colors">
                   Phones &amp; Tablets
                 </Link>
               </li>
@@ -99,7 +99,7 @@ export default function Footer() {
                 </Link>
               </li>
               <li>
-                <Link href="/listings?category=furniture" className="hover:text-white transition-colors">
+                <Link href="/listings?category=home" className="hover:text-white transition-colors">
                   Home Furniture
                 </Link>
               </li>

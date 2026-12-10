@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { formatPrismaListing } from "@/lib/listingFormatter";
 import { requireSessionUser } from "@/lib/session";
+import { ensureCategoriesSeeded } from "@/lib/categories";
 
 export async function GET(req: Request) {
   try {
@@ -76,19 +77,24 @@ export async function POST(req: Request) {
       );
     }
 
-    // Find category (fallback to phones or first available category)
+    // Ensure categories exist on fresh databases, then resolve category
     let category = await prisma.category.findUnique({
       where: { slug: body.category || "phones" },
     });
 
     if (!category) {
-      category = await prisma.category.findFirst();
+      await ensureCategoriesSeeded();
+      category =
+        (await prisma.category.findUnique({
+          where: { slug: body.category || "phones" },
+        })) || (await prisma.category.findFirst());
     }
 
     if (!category) {
-      category = await prisma.category.create({
-        data: { name: "Mobile Phones & Tablets", slug: "phones", iconName: "Smartphone" },
-      });
+      return NextResponse.json(
+        { success: false, error: "Marketplace categories could not be initialized." },
+        { status: 500 }
+      );
     }
 
     const imagesToStore =
