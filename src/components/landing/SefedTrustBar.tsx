@@ -41,7 +41,7 @@ export default function SefedTrustBar() {
       bgColor: "bg-amber-100",
       title: "24/7 Support",
       description: "We're here to help",
-      badge: "Hotline 8082",
+      badge: "Direct Help",
     },
   ];
 

@@ -10,7 +10,6 @@ import {
   Menu,
   ChevronDown,
   Sparkles,
-  PhoneCall,
   LogIn,
   UserPlus,
   Home,
@@ -141,22 +140,10 @@ export default function Navbar() {
                   <option value="Mekelle" className="text-slate-900">Mekelle (መቐለ)</option>
                 </select>
               </div>
-
-              <span className="text-slate-600 hidden md:inline">|</span>
-              <span className="text-slate-200 hidden md:inline font-normal">
-                🇪🇹 Ethiopia&apos;s National E-Commerce &amp; Barter Marketplace
-              </span>
             </div>
 
-            {/* Right: Hotline & Multi-Language Toggle */}
+            {/* Right: Multi-Language Toggle */}
             <div className="flex items-center gap-2 sm:gap-4 text-slate-300 flex-shrink-0">
-              <div className="hidden sm:flex items-center gap-1 text-[11px] font-semibold">
-                <PhoneCall className="w-3 h-3 text-amber-400" />
-                <span>{t("nav_support")}</span>
-              </div>
-
-              <span className="text-slate-600 hidden sm:inline">|</span>
-
               {/* Language Switcher */}
               <div className="flex items-center gap-1 text-[10px] sm:text-[11px] font-bold" aria-label="Language selection">
                 <button
